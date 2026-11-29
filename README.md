@@ -1,0 +1,89 @@
+# Claude Light
+
+A little pixel pet by your clock for every Claude session you're working in. Each one changes color so you can see at a glance which sessions are busy, which are done, and which are waiting on you, without switching to the Claude app.
+
+![Claude Light pets, cropped from a real Windows taskbar](assets/taskbar.png)
+
+| Color | Means |
+|---|---|
+| Yellow | That session is working |
+| Red | That session needs you: a question or an approval is waiting |
+| Green | That session is done |
+| Black | The Claude desktop app is closed (a single pet stands in for all of them until Claude opens again) |
+
+![The four colors up close](assets/pets.png)
+
+- Hover a pet to see which session it is and what it's doing
+- Click a pet to jump straight to that session in Claude
+- Get a pop-up and a sound when a session finishes or needs you (only while Claude isn't the window you're in, so it doesn't nag)
+- Right-click any pet for options
+
+Made for the **Claude desktop app on Windows** (the Code tab's sessions). Unofficial; not made by or affiliated with Anthropic.
+
+## Install
+
+1. Download **ClaudeLight.exe** from the [latest release](../../releases/latest)
+2. Double-click it. Windows may say "Windows protected your PC" because the app isn't code-signed; click **More info**, then **Run anyway**
+3. Click **Yes** to install
+
+That's it. It installs for your Windows user only (no admin rights needed), starts with Windows, and adds a Start menu entry. Your sessions get pets as soon as they start working.
+
+To update, download the new ClaudeLight.exe and run it the same way; your settings and pets are kept.
+
+**Windows 10:** Windows hides new tray icons behind the ^ arrow. Right-click a pet and pick **Keep all pets on the taskbar...** to turn on Windows' "Always show all icons" option.
+**Windows 11:** go to Settings > Personalization > Taskbar > Other system tray icons and turn on Claude Light.
+
+## Uninstall
+
+Settings > Apps > **Claude Light** > Uninstall, or right-click a pet > **Uninstall Claude Light...**. This removes the app, its startup entry, its Start menu shortcut and its settings.
+
+## Requirements
+
+- Windows 10 or 11
+- .NET Framework 4.8, which is already part of Windows 10 (version 1903 or newer) and Windows 11
+- The Claude desktop app
+
+## How it works
+
+The Claude desktop app has no plugin or status API, so Claude Light reads the Claude window the same way a screen reader does, through Windows UI Automation. About once a second it looks at the session list in Claude's sidebar, where each session shows a status such as "Running", "Awaiting input" or "Unread response", and at buttons like Stop, Allow and Skip.
+
+- Everything stays on your PC; it makes no network connections and sends nothing anywhere
+- It only reads names of buttons and sidebar entries; it never reads your messages
+- It never clicks anything in Claude, except opening a session when you click its pet
+
+## Options
+
+Right-click any pet:
+
+- **Pop-up alerts**, **Sounds**, **Only alert when Claude isn't the active window**
+- **One pet per session**: turn off to get a single pet for everything instead
+- **Show overall pet**: an extra pet that sums up all sessions
+- **Remove finished (green) pets**
+- **Troubleshooting**: scan Claude's buttons, open the settings file
+- **Start with Windows**, **Uninstall**, **Exit**
+
+Settings are kept in `%LOCALAPPDATA%\ClaudeLight\settings.ini`. Claude Light reloads it as soon as you save it.
+
+## Troubleshooting
+
+**A pet stays green while the session is clearly working, or never turns red.** A Claude update may have renamed something. Right-click a pet > Troubleshooting > **Scan Claude's buttons**, then make Claude reply (and show an approval prompt if you can) during the 15-second scan. It writes `ClaudeLight-scan.txt` to your Desktop; the button names and sidebar statuses in it go into `WorkingButtons`, `NeedsButtons`, `WorkingRows`, `NeedsRows` and `DoneRows` in settings.ini. Please open an issue with the scan if you find a change.
+
+**Pets don't update while I'm in Claude's Chat tab.** The per-session pets follow the Code tab's session list; they keep their last color until the list is back in view.
+
+**A session's pet disappeared after I renamed the session.** Pets follow sessions by name; the renamed session gets a new pet the next time it runs.
+
+## Build from source
+
+No Visual Studio or SDK needed; Windows already includes the C# compiler this uses.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+
+This writes `dist\ClaudeLight.exe`. It also draws the app icon (`assets\ClaudeLight.ico`) and the color preview (`assets\pets.png`) from the app's own pet drawing. Run `ClaudeLight.exe /portable` to try a build without installing it.
+
+Command-line options: `/install` (install without asking), `/uninstall` (add `/quiet` to skip the prompts), `/quit` (close a running copy), `/portable` (run without installing).
+
+## License
+
+[MIT](LICENSE)

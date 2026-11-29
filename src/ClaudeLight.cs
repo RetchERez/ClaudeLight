@@ -1,0 +1,1340 @@
+// Claude Light - a tray pet per Claude desktop session (Windows).
+//   Yellow = that session is working        (its sidebar row says "Running")
+//   Red    = that session needs you         ("Awaiting input", or an Allow / Deny / Skip button)
+//   Green  = that session is done / idle    ("Unread response", or no status)
+//   Black  = the Claude desktop app is closed
+// It reads the Claude window through Windows UI Automation (the accessibility
+// API screen readers use). Chromium only builds that tree once an accessibility
+// client asks for it, so the app pokes it through MSAA first (see Scanner.Wake).
+// Button names and row statuses live in settings.ini so they can be updated
+// without rebuilding if the Claude app changes.
+//
+// Written for the C# 5 compiler that ships with Windows (.NET Framework 4.x); see build.ps1.
+// Unofficial: not made by or affiliated with Anthropic.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Automation;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("Claude Light")]
+[assembly: AssemblyProduct("Claude Light")]
+[assembly: AssemblyDescription("Tray status pets for the Claude desktop app")]
+[assembly: AssemblyCopyright("MIT License")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyInformationalVersion("1.0")]
+
+namespace ClaudeLight
+{
+    static class Program
+    {
+        public const string Version = "1.0";
+        public const string QuitEventName = "Local\\ClaudeLightQuit";
+        public const string MutexName = "Local\\ClaudeLightDesktopTray";
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            string cmd = args.Length > 0 ? args[0].TrimStart('/', '-').ToLowerInvariant() : "";
+            bool quiet = Array.Exists(args, delegate (string a) { return a.TrimStart('/', '-').ToLowerInvariant() == "quiet"; });
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            // "ClaudeLight.exe /quit" asks a running copy to close cleanly (so it removes its tray icons).
+            if (cmd == "quit") { Installer.QuitRunning(); return; }
+            if (cmd == "uninstall") { Installer.Uninstall(quiet); return; }
+            // Run from anywhere else (e.g. Downloads): offer to install. "/portable" skips that.
+            if (cmd != "portable" && !Installer.IsInstalledCopy())
+            {
+                Installer.OfferInstall(quiet || cmd == "install");
+                return;
+            }
+
+            bool created;
+            using (Mutex m = new Mutex(true, MutexName, out created))
+            {
+                if (!created) return;
+                Application.Run(new LightContext());
+            }
+        }
+    }
+
+    // Per-user install: no admin rights. The exe copies itself to %LOCALAPPDATA%\Programs\ClaudeLight,
+    // starts with Windows, gets a Start menu shortcut and an entry in Settings > Apps with Uninstall.
+    static class Installer
+    {
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClaudeLight";
+        public const string RunName = "ClaudeLight";
+
+        public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "ClaudeLight"); } }
+        public static string ExePath { get { return Path.Combine(Dir, "ClaudeLight.exe"); } }
+        static string ShortcutPath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Claude Light.lnk"); } }
+
+        public static bool IsInstalledCopy()
+        {
+            try { return string.Equals(Path.GetFullPath(Application.ExecutablePath), Path.GetFullPath(ExePath), StringComparison.OrdinalIgnoreCase); }
+            catch { return false; }
+        }
+
+        public static void OfferInstall(bool quiet)
+        {
+            bool update = File.Exists(ExePath);
+            if (!quiet)
+            {
+                string msg = update
+                    ? "Update Claude Light to version " + Program.Version + "?\n\nYour settings and pets are kept."
+                    : "Install Claude Light " + Program.Version + "?\n\n" +
+                      "It puts a little pet by your clock for each Claude session:\n" +
+                      "yellow = working, red = needs you, green = done, black = Claude closed.\n\n" +
+                      "It installs for your Windows user only (no admin needed) and starts with Windows.\n" +
+                      "You can remove it any time from Settings > Apps, or from its right-click menu.";
+                if (MessageBox.Show(msg, "Claude Light", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            }
+            try
+            {
+                QuitRunning();
+                Directory.CreateDirectory(Dir);
+                CopyWithRetry(Application.ExecutablePath, ExePath);
+                Register();
+                Process.Start(ExePath);
+            }
+            catch (Exception ex)
+            {
+                if (!quiet) MessageBox.Show("Claude Light couldn't be installed:\n\n" + ex.Message, "Claude Light", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        static void CopyWithRetry(string from, string to)
+        {
+            for (int i = 0; ; i++)
+            {
+                try { File.Copy(from, to, true); return; }
+                catch (IOException) { if (i >= 20) throw; Thread.Sleep(250); }
+            }
+        }
+
+        static void Register()
+        {
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
+                k.SetValue(RunName, "\"" + ExePath + "\"");
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(UninstallKey))
+            {
+                k.SetValue("DisplayName", "Claude Light");
+                k.SetValue("DisplayVersion", Program.Version);
+                k.SetValue("Publisher", "Claude Light (unofficial)");
+                k.SetValue("DisplayIcon", ExePath);
+                k.SetValue("InstallLocation", Dir);
+                k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
+                k.SetValue("UninstallString", "\"" + ExePath + "\" /uninstall");
+                k.SetValue("QuietUninstallString", "\"" + ExePath + "\" /uninstall /quiet");
+                k.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                k.SetValue("EstimatedSize", (int)Math.Max(1, new FileInfo(ExePath).Length / 1024), RegistryValueKind.DWord);
+            }
+            MakeShortcut();
+        }
+
+        static void MakeShortcut()
+        {
+            try
+            {
+                Type t = Type.GetTypeFromProgID("WScript.Shell");
+                object shell = Activator.CreateInstance(t);
+                object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { ShortcutPath });
+                Type st = sc.GetType();
+                st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { ExePath });
+                st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Dir });
+                st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "Tray pets that show what each Claude session is doing" });
+                st.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { ExePath + ",0" });
+                st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+                Marshal.FinalReleaseComObject(sc);
+                Marshal.FinalReleaseComObject(shell);
+            }
+            catch { }
+        }
+
+        // Asks a running copy to close cleanly and waits for it; stops it if it doesn't answer (older versions).
+        public static void QuitRunning()
+        {
+            EventWaitHandle q;
+            if (EventWaitHandle.TryOpenExisting(Program.QuitEventName, out q)) { q.Set(); q.Dispose(); }
+            int me = Process.GetCurrentProcess().Id;
+            DateTime until = DateTime.Now.AddSeconds(5);
+            while (DateTime.Now < until)
+            {
+                bool any = false;
+                foreach (Process p in Process.GetProcessesByName("ClaudeLight")) { if (p.Id != me) any = true; p.Dispose(); }
+                if (!any) return;
+                Thread.Sleep(200);
+            }
+            foreach (Process p in Process.GetProcessesByName("ClaudeLight"))
+            {
+                try { if (p.Id != me) { p.Kill(); p.WaitForExit(3000); } } catch { }
+                p.Dispose();
+            }
+        }
+
+        public static void Uninstall(bool quiet)
+        {
+            if (!quiet && MessageBox.Show("Remove Claude Light from this PC?\n\nIts settings are removed too.", "Claude Light",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            QuitRunning();
+            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, true)) { if (k != null) k.DeleteValue(RunName, false); } } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
+            try { if (File.Exists(ShortcutPath)) File.Delete(ShortcutPath); } catch { }
+            try { if (Directory.Exists(Settings.Dir)) Directory.Delete(Settings.Dir, true); } catch { }
+            // The running exe can't delete itself: a hidden cmd removes the folder a moment after this exits.
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("cmd.exe",
+                    "/c ping 127.0.0.1 -n 3 > nul & rmdir /s /q \"" + Dir + "\"");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.WorkingDirectory = Path.GetTempPath();
+                Process.Start(psi);
+            }
+            catch { }
+            if (!quiet) MessageBox.Show("Claude Light has been removed.", "Claude Light", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // Windows 10 hides new tray icons behind the ^ arrow. This turns on "Always show all icons"
+        // and restarts Explorer so it takes effect. (Windows 11 has no such switch.)
+        public static bool IsWindows10()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    int build;
+                    return k != null && int.TryParse(k.GetValue("CurrentBuildNumber") as string, out build) && build < 22000;
+                }
+            }
+            catch { return false; }
+        }
+
+        public static bool AllIconsShown()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer"))
+                {
+                    object v = k == null ? null : k.GetValue("EnableAutoTray");
+                    return v is int && (int)v == 0;
+                }
+            }
+            catch { return false; }
+        }
+
+        public static void ShowAllIcons()
+        {
+            if (MessageBox.Show("Windows hides new tray icons behind the ^ arrow, so new pets can end up there.\n\n" +
+                    "Turn on Windows' \"Always show all icons in the notification area\"?\n" +
+                    "This shows every app's tray icon, and restarts Explorer so it takes effect: the taskbar " +
+                    "blinks for a moment and open folder windows close.", "Claude Light",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer"))
+                    k.SetValue("EnableAutoTray", 0, RegistryValueKind.DWord);
+                foreach (Process p in Process.GetProcessesByName("explorer")) { try { p.Kill(); p.WaitForExit(5000); } catch { } p.Dispose(); }
+                Thread.Sleep(1500);
+                if (Process.GetProcessesByName("explorer").Length == 0) Process.Start("explorer.exe");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Couldn't change the setting:\n\n" + ex.Message, "Claude Light", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+    }
+
+    static class Native
+    {
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+        [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+        [DllImport("oleacc.dll")] public static extern int AccessibleObjectFromWindow(IntPtr hWnd, uint id, ref Guid iid,
+            [MarshalAs(UnmanagedType.IUnknown)] out object acc);
+        [DllImport("oleacc.dll")] public static extern int AccessibleChildren([MarshalAs(UnmanagedType.Interface)] object acc, int start, int count,
+            [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.Struct, SizeParamIndex = 2)] object[] kids, out int got);
+        [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    }
+
+    class Settings
+    {
+        public bool Popups = true;
+        public bool Sounds = true;
+        public bool OnlyWhenUnfocused = true;
+        public int MinSecondsForDonePopup = 3;
+        public int ScanIntervalMs = 1000;
+        public string[] ProcessNames = new string[] { "claude" };
+        // Seen in Claude 6.28899 (2026-11-28): the composer's "Stop" / "Stop response" button while a reply is
+        // being written, and " Running" at the end of a sidebar session row's name for every busy session.
+        public string[] WorkingButtons = new string[] { "Stop response", "Stop" };
+        public string[] WorkingRows = new string[] { "Running" };
+        // A question card shows Skip / Submit / Other. Allow / Deny are for tool approval prompts.
+        public string[] NeedsButtons = new string[] { "Allow once", "Allow always", "Always allow", "Allow for this chat", "Allow", "Deny", "Skip" };
+        // "Awaiting input" seen while a question card was open; a finished session says "Unread response" (= green).
+        public string[] NeedsRows = new string[] { "Awaiting*", "Needs input", "Needs approval", "Waiting for you" };
+        public string[] DoneRows = new string[] { "Unread response" };
+        public bool SessionPets = true;   // one extra pet per busy / waiting / finished session
+        public bool MainPet = false;      // the overall pet; shown anyway while there are no session pets
+
+        const int CurrentVersion = 3;
+        int version = 0;
+
+        public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeLight"); } }
+        public static string FilePath { get { return Path.Combine(Dir, "settings.ini"); } }
+
+        static string[] SplitList(string v)
+        {
+            List<string> l = new List<string>();
+            foreach (string p in v.Split('|')) { string t = p.Trim(); if (t.Length > 0) l.Add(t); }
+            return l.ToArray();
+        }
+
+        public static Settings Load()
+        {
+            Settings s = new Settings();
+            try
+            {
+                if (!File.Exists(FilePath)) { s.version = CurrentVersion; s.Save(); return s; }
+                Dictionary<string, string[]> lists = new Dictionary<string, string[]>();
+                foreach (string raw in File.ReadAllLines(FilePath))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line.StartsWith("#") || line.StartsWith(";")) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq < 0) continue;
+                    string k = line.Substring(0, eq).Trim().ToLowerInvariant();
+                    string v = line.Substring(eq + 1).Trim();
+                    bool on = v == "1" || v.ToLowerInvariant() == "true" || v.ToLowerInvariant() == "yes";
+                    int n;
+                    switch (k)
+                    {
+                        case "popups": s.Popups = on; break;
+                        case "sounds": s.Sounds = on; break;
+                        case "sessionpets": s.SessionPets = on; break;
+                        case "mainpet": s.MainPet = on; break;
+                        case "donerows": lists["dr"] = SplitList(v); break;
+                        case "onlywhenunfocused": s.OnlyWhenUnfocused = on; break;
+                        case "minsecondsfordonepopup": if (int.TryParse(v, out n)) s.MinSecondsForDonePopup = n; break;
+                        case "scanintervalms": if (int.TryParse(v, out n) && n >= 250) s.ScanIntervalMs = n; break;
+                        case "processnames": s.ProcessNames = SplitList(v); break;
+                        case "settingsversion": int.TryParse(v, out s.version); break;
+                        case "workingbuttons": lists["wb"] = SplitList(v); break;
+                        case "workingrows": lists["wr"] = SplitList(v); break;
+                        case "needsbuttons": lists["nb"] = SplitList(v); break;
+                        case "needsrows": lists["nr"] = SplitList(v); break;
+                    }
+                }
+                // Older files hold the first, unchecked button guesses: keep the new defaults for those.
+                if (s.version >= CurrentVersion)
+                {
+                    string[] l;
+                    if (lists.TryGetValue("wb", out l)) s.WorkingButtons = l;
+                    if (lists.TryGetValue("wr", out l)) s.WorkingRows = l;
+                    if (lists.TryGetValue("nb", out l)) s.NeedsButtons = l;
+                    if (lists.TryGetValue("nr", out l)) s.NeedsRows = l;
+                    if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
+                }
+                else { s.version = CurrentVersion; s.Save(); }
+            }
+            catch { }
+            return s;
+        }
+
+        public void Save()
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("# Claude Light settings. Saved automatically; you can also edit by hand.");
+                sb.AppendLine("# Lists use | between items. Button names are matched exactly (ignoring case);");
+                sb.AppendLine("# end a name with * to match anything starting with it, e.g. Allow*");
+                sb.AppendLine("# Rows = the status word at the end of a session's name in Claude's sidebar.");
+                sb.AppendLine("SettingsVersion=" + CurrentVersion);
+                sb.AppendLine("Popups=" + (Popups ? "1" : "0"));
+                sb.AppendLine("Sounds=" + (Sounds ? "1" : "0"));
+                sb.AppendLine("SessionPets=" + (SessionPets ? "1" : "0"));
+                sb.AppendLine("MainPet=" + (MainPet ? "1" : "0"));
+                sb.AppendLine("OnlyWhenUnfocused=" + (OnlyWhenUnfocused ? "1" : "0"));
+                sb.AppendLine("MinSecondsForDonePopup=" + MinSecondsForDonePopup);
+                sb.AppendLine("ScanIntervalMs=" + ScanIntervalMs);
+                sb.AppendLine("ProcessNames=" + string.Join("|", ProcessNames));
+                sb.AppendLine("WorkingButtons=" + string.Join("|", WorkingButtons));
+                sb.AppendLine("WorkingRows=" + string.Join("|", WorkingRows));
+                sb.AppendLine("NeedsButtons=" + string.Join("|", NeedsButtons));
+                sb.AppendLine("NeedsRows=" + string.Join("|", NeedsRows));
+                sb.AppendLine("DoneRows=" + string.Join("|", DoneRows));
+                File.WriteAllText(FilePath, sb.ToString(), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        public static bool Matches(string name, string[] patterns)
+        {
+            foreach (string p in patterns)
+            {
+                if (p.EndsWith("*"))
+                {
+                    if (name.StartsWith(p.Substring(0, p.Length - 1), StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                else if (string.Equals(name, p, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        // Sidebar rows are named "<session title> <status>", e.g. "[In Progress] Claude Light Running".
+        // A pattern ending in * also matches when more text follows the status.
+        public static bool RowMatches(string name, string[] statuses)
+        {
+            foreach (string p in statuses)
+            {
+                if (p.EndsWith("*"))
+                {
+                    if (name.IndexOf(" " + p.Substring(0, p.Length - 1), StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                }
+                else if (name.EndsWith(" " + p, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        public static string RowTitle(string name, string[] statuses)
+        {
+            foreach (string p in statuses)
+            {
+                string t = p.TrimEnd('*');
+                int i = name.LastIndexOf(" " + t, StringComparison.OrdinalIgnoreCase);
+                if (i > 0) return name.Substring(0, i).Trim();
+            }
+            return name;
+        }
+    }
+
+    class ScanResult
+    {
+        public string State = "off";   // off | ready | working | needs | waking (no answer yet)
+        public string Detail = "";
+        public bool Foreground;
+        public IntPtr Hwnd = IntPtr.Zero;
+        public bool SawRows;   // false = no answer about sessions (e.g. still waking), so leave session pets alone
+        public List<SessionInfo> Sessions = new List<SessionInfo>();
+        public List<string> RowNames = new List<string>();   // every sidebar row, with or without a status
+    }
+
+    class SessionInfo
+    {
+        public string Row = "";     // the sidebar row's full name, used to find it again when clicked
+        public string Title = "";   // session title without the status
+        public string State = "";   // working | needs | done
+    }
+
+    static class Scanner
+    {
+        public class WindowInfo { public bool Running; public IntPtr Hwnd = IntPtr.Zero; }
+
+        public static WindowInfo FindClaude(string[] processNames)
+        {
+            WindowInfo info = new WindowInfo();
+            HashSet<uint> pids = new HashSet<uint>();
+            foreach (string pn in processNames)
+            {
+                foreach (Process p in Process.GetProcessesByName(pn)) { pids.Add((uint)p.Id); p.Dispose(); }
+            }
+            if (pids.Count == 0) return info;
+
+            IntPtr best = IntPtr.Zero;
+            long bestArea = 0;
+            Native.EnumWindows(delegate (IntPtr h, IntPtr l)
+            {
+                uint pid;
+                Native.GetWindowThreadProcessId(h, out pid);
+                if (!pids.Contains(pid)) return true;
+                StringBuilder cls = new StringBuilder(256);
+                Native.GetClassName(h, cls, 256);
+                if (!cls.ToString().StartsWith("Chrome_WidgetWin")) return true;   // Electron window = desktop app (not the Claude Code CLI)
+                info.Running = true;
+                if (!Native.IsWindowVisible(h)) return true;
+                StringBuilder title = new StringBuilder(256);
+                Native.GetWindowText(h, title, 256);
+                if (title.Length == 0) return true;
+                Native.RECT r;
+                Native.GetWindowRect(h, out r);
+                long area = (long)(r.Right - r.Left) * (r.Bottom - r.Top);
+                if (Native.IsIconic(h)) area = 1;
+                if (best == IntPtr.Zero || area > bestArea) { best = h; bestArea = area; }
+                return true;
+            }, IntPtr.Zero);
+            info.Hwnd = best;
+            return info;
+        }
+
+        static int wakeTries = 0;   // after 3 tries with no tree, accept the small tree (e.g. a sign-in screen)
+
+        public static ScanResult Scan(Settings s)
+        {
+            ScanResult res = new ScanResult();
+            WindowInfo w = FindClaude(s.ProcessNames);
+            if (!w.Running) { res.State = "off"; return res; }
+            res.State = "ready";
+            if (w.Hwnd == IntPtr.Zero) return res;   // running in the tray with no window open
+
+            res.Foreground = Native.GetForegroundWindow() == w.Hwnd;
+            bool minimized = Native.IsIconic(w.Hwnd);
+
+            AutomationElement root = AutomationElement.FromHandle(w.Hwnd);
+            AutomationElementCollection found = FindButtonsAndRows(root);
+            if (found.Count < 12 && wakeTries < 3)
+            {
+                // Only the title bar is visible to UIA: Chromium hasn't built its tree (or switched it off
+                // after a quiet spell). Ask for it and keep the current color; it takes a second or two to build.
+                wakeTries++;
+                Wake(w.Hwnd);
+                res.State = "waking";
+                return res;
+            }
+            if (found.Count >= 12) wakeTries = 0;
+
+            res.Hwnd = w.Hwnd;
+            bool needs = false, working = false;
+            string needsWhat = "";
+            Dictionary<string, SessionInfo> sessions = new Dictionary<string, SessionInfo>();
+            foreach (AutomationElement e in found)
+            {
+                string name;
+                bool offscreen, isRow;
+                try
+                {
+                    name = (e.Cached.Name ?? "").Trim();
+                    offscreen = e.Cached.IsOffscreen;
+                    isRow = e.Cached.ControlType == ControlType.Hyperlink;
+                }
+                catch { continue; }
+                if (name.Length == 0) continue;
+                if (isRow)
+                {
+                    // Rows count even when scrolled out of view in the sidebar.
+                    res.RowNames.Add(name);
+                    string st = null; string[] pats = null;
+                    if (Settings.RowMatches(name, s.NeedsRows)) { st = "needs"; pats = s.NeedsRows; }
+                    else if (Settings.RowMatches(name, s.WorkingRows)) { st = "working"; pats = s.WorkingRows; }
+                    else if (Settings.RowMatches(name, s.DoneRows)) { st = "done"; pats = s.DoneRows; }
+                    if (st == null) continue;
+                    SessionInfo si = new SessionInfo();
+                    si.Row = name; si.Title = Settings.RowTitle(name, pats); si.State = st;
+                    if (!sessions.ContainsKey(si.Title)) sessions[si.Title] = si;   // a session can be listed twice (pinned + group)
+                    if (st == "needs") { needs = true; if (needsWhat.Length == 0) needsWhat = si.Title; }
+                    else if (st == "working") working = true;
+                    continue;
+                }
+                // The Code tab's session list is showing (its group headers have these buttons). Without it,
+                // e.g. in the Chat tab, the lack of rows says nothing about the sessions.
+                if (name.StartsWith("New session in ", StringComparison.OrdinalIgnoreCase) || name.StartsWith("Group and sort", StringComparison.OrdinalIgnoreCase))
+                    res.SawRows = true;
+                if (offscreen && !minimized) continue;
+                if (Settings.Matches(name, s.NeedsButtons)) { needs = true; if (needsWhat.Length == 0) needsWhat = name; }
+                else if (Settings.Matches(name, s.WorkingButtons)) working = true;
+            }
+            res.Sessions.AddRange(sessions.Values);
+            if (sessions.Count > 0) res.SawRows = true;
+            int busy = 0;
+            string firstBusy = "";
+            foreach (SessionInfo si in res.Sessions) if (si.State == "working") { busy++; if (firstBusy.Length == 0) firstBusy = si.Title; }
+            if (needs) { res.State = "needs"; res.Detail = needsWhat; }
+            else if (working) { res.State = "working"; res.Detail = busy > 1 ? busy + " sessions" : firstBusy; }
+            return res;
+        }
+
+        // Opens a session in Claude by invoking its sidebar row (the same as clicking it).
+        public static void OpenSession(IntPtr hwnd, string row, string title)
+        {
+            try
+            {
+                AutomationElement root = AutomationElement.FromHandle(hwnd);
+                AutomationElementCollection links = root.FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink));
+                AutomationElement best = null;
+                foreach (AutomationElement l in links)
+                {
+                    string n = l.Current.Name ?? "";
+                    if (n == row) { best = l; break; }
+                    if (best == null && (n == title || n.StartsWith(title + " "))) best = l;   // its status may have changed since
+                }
+                if (best == null) return;
+                object p;
+                if (best.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+            }
+            catch { }
+        }
+
+        static AutomationElementCollection FindButtonsAndRows(AutomationElement root)
+        {
+            CacheRequest cr = new CacheRequest();
+            cr.Add(AutomationElement.NameProperty);
+            cr.Add(AutomationElement.IsOffscreenProperty);
+            cr.Add(AutomationElement.ControlTypeProperty);
+            cr.AutomationElementMode = AutomationElementMode.None;
+            using (cr.Activate())
+            {
+                return root.FindAll(TreeScope.Descendants, new OrCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink)));
+            }
+        }
+
+        // Walk part of the window's MSAA tree. Chromium takes the first walk as a sign that an
+        // accessibility client is running and turns on its full tree, which UIA can then read.
+        static readonly Guid IID_IAccessible = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+        public static void Wake(IntPtr hwnd)
+        {
+            try
+            {
+                Guid iid = IID_IAccessible;
+                object acc;
+                if (Native.AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out acc) != 0 || acc == null) return;   // OBJID_CLIENT
+                int budget = 400;
+                WakeWalk(acc, 0, ref budget);
+            }
+            catch { }
+        }
+
+        static void WakeWalk(object acc, int depth, ref int budget)
+        {
+            if (depth > 40 || budget <= 0) return;
+            int count = 0;
+            try { object c = acc.GetType().InvokeMember("accChildCount", System.Reflection.BindingFlags.GetProperty, null, acc, null); if (c is int) count = (int)c; }
+            catch { return; }
+            if (count <= 0) return;
+            if (count > 200) count = 200;
+            object[] kids = new object[count];
+            int got;
+            if (Native.AccessibleChildren(acc, 0, count, kids, out got) != 0) return;
+            for (int i = 0; i < got && budget > 0; i++)
+            {
+                budget--;
+                if (kids[i] == null || kids[i] is int) continue;
+                WakeWalk(kids[i], depth + 1, ref budget);
+            }
+        }
+
+        // Diagnostic: watch the Claude window for a while and write every button name it sees.
+        public static string DiagnosticScan(Settings s, int seconds)
+        {
+            SortedDictionary<string, int> seen = new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            SortedDictionary<string, int> interesting = new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            SortedDictionary<string, int> rows = new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            string[] keywords = new string[] { "stop", "allow", "deny", "approve", "cancel", "permission", "respond", "generat", "thinking", "running", "waiting", "needs", "skip", "submit" };
+            string windowTitle = "(none)";
+            bool running = false;
+            int passes = 0;
+            string error = "";
+            DateTime end = DateTime.Now.AddSeconds(seconds);
+            while (DateTime.Now < end)
+            {
+                try
+                {
+                    WindowInfo w = FindClaude(s.ProcessNames);
+                    running = running || w.Running;
+                    if (w.Hwnd != IntPtr.Zero)
+                    {
+                        StringBuilder t = new StringBuilder(256);
+                        Native.GetWindowText(w.Hwnd, t, 256);
+                        windowTitle = t.ToString();
+                        if (passes == 0) { Wake(w.Hwnd); Thread.Sleep(400); }
+                        AutomationElement root = AutomationElement.FromHandle(w.Hwnd);
+                        CacheRequest cr = new CacheRequest();
+                        cr.Add(AutomationElement.NameProperty);
+                        cr.Add(AutomationElement.ControlTypeProperty);
+                        cr.Add(AutomationElement.IsOffscreenProperty);
+                        cr.AutomationElementMode = AutomationElementMode.None;
+                        AutomationElementCollection all;
+                        using (cr.Activate()) { all = root.FindAll(TreeScope.Descendants, Condition.TrueCondition); }
+                        foreach (AutomationElement e in all)
+                        {
+                            string name, type; bool off;
+                            try
+                            {
+                                name = (e.Cached.Name ?? "").Trim();
+                                type = e.Cached.ControlType.ProgrammaticName.Replace("ControlType.", "");
+                                off = e.Cached.IsOffscreen;
+                            }
+                            catch { continue; }
+                            if (name.Length == 0) continue;
+                            if (name.Length > 80) name = name.Substring(0, 77) + "...";
+                            string key = "[" + type + "] " + name + (off ? "  (offscreen)" : "");
+                            if (type == "Button")
+                            {
+                                int c; seen.TryGetValue(key, out c); seen[key] = c + 1;
+                            }
+                            if (type == "Hyperlink")
+                            {
+                                int c; rows.TryGetValue(name, out c); rows[name] = c + 1;
+                            }
+                            string lower = name.ToLowerInvariant();
+                            foreach (string kw in keywords)
+                            {
+                                if (lower.Contains(kw)) { int c; interesting.TryGetValue(key, out c); interesting[key] = c + 1; break; }
+                            }
+                        }
+                        passes++;
+                    }
+                }
+                catch (Exception ex) { error = ex.GetType().Name + ": " + ex.Message; }
+                Thread.Sleep(1000);
+            }
+
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("Claude Light scan - " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("Claude desktop running: " + (running ? "yes" : "NO"));
+            sb.AppendLine("Window title: " + windowTitle);
+            sb.AppendLine("Passes: " + passes + " over " + seconds + "s");
+            if (error.Length > 0) sb.AppendLine("Last error: " + error);
+            sb.AppendLine();
+            sb.AppendLine("=== Anything mentioning stop / allow / deny / approve / etc. (count = passes seen) ===");
+            foreach (KeyValuePair<string, int> kv in interesting) sb.AppendLine(kv.Value.ToString().PadLeft(3) + "  " + kv.Key);
+            sb.AppendLine();
+            sb.AppendLine("=== Sidebar rows (session title + status) ===");
+            foreach (KeyValuePair<string, int> kv in rows) sb.AppendLine(kv.Value.ToString().PadLeft(3) + "  " + kv.Key);
+            sb.AppendLine();
+            sb.AppendLine("=== All buttons ===");
+            foreach (KeyValuePair<string, int> kv in seen) sb.AppendLine(kv.Value.ToString().PadLeft(3) + "  " + kv.Key);
+            return sb.ToString();
+        }
+    }
+
+    class LightContext : ApplicationContext
+    {
+        NotifyIcon tray;
+        Control invoker;
+        System.Windows.Forms.Timer timer;
+        Settings settings;
+        DateTime settingsStamp = DateTime.MinValue;
+        Dictionary<string, Icon> icons = new Dictionary<string, Icon>();
+        string state = "off";
+        DateTime workStart = DateTime.MinValue;
+        int readyStreak = 0;
+        bool scanning = false;
+        bool diagnosing = false;
+        string lastError = "";
+
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string RunName = "ClaudeLight";
+
+        public LightContext()
+        {
+            bool firstRun = !File.Exists(Settings.FilePath);
+            settings = Settings.Load();
+            settingsStamp = SettingsStamp();
+
+            invoker = new Control();
+            IntPtr force = invoker.Handle;   // create the handle so BeginInvoke works
+
+            Color black = Color.Black, white = Color.White;
+            icons["off"] = MakePet(black, white, white);
+            icons["ready"] = MakePet(Color.FromArgb(70, 196, 96), black, black);
+            icons["working"] = MakePet(Color.FromArgb(255, 210, 0), black, black);
+            icons["needs"] = MakePet(Color.FromArgb(232, 52, 52), black, black);
+
+            tray = new NotifyIcon();
+            tray.Icon = icons["off"];
+            tray.Text = "Claude Light - Claude is off";
+            tray.ContextMenuStrip = new ContextMenuStrip();
+            tray.ContextMenuStrip.Items.Add("Claude Light");
+            tray.ContextMenuStrip.Opening += delegate (object o, System.ComponentModel.CancelEventArgs e) { BuildMenu(); e.Cancel = false; };
+            tray.MouseUp += delegate (object o, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    System.Reflection.MethodInfo mi = typeof(NotifyIcon).GetMethod("ShowContextMenu",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    if (mi != null) mi.Invoke(tray, null);
+                }
+            };
+            tray.Visible = true;
+            LoadPets();
+            ListenForQuit();
+
+            if (firstRun)
+            {
+                StartsWithWindows = true;
+                tray.ShowBalloonTip(10000, "Claude Light is running",
+                    "Each Claude session you use gets its own pet here. Yellow = working, red = needs you, green = done. Hover for the name, click to open it, right-click for options.",
+                    ToolTipIcon.Info);
+            }
+
+            timer = new System.Windows.Forms.Timer();
+            timer.Interval = settings.ScanIntervalMs;
+            timer.Tick += delegate { Tick(); };
+            timer.Start();
+        }
+
+        // The pet, as a pixel grid: X = body, E = eye, . = empty. Only its color changes with Claude's state.
+        static readonly string[] Pet = new string[] {
+            "..XXXXXXXXXX..",
+            "..XXXXXXXXXX..",
+            "..XXEXXXXEXX..",
+            "XXXXEXXXXEXXXX",
+            "XXXXXXXXXXXXXX",
+            "..XXXXXXXXXX..",
+            "..XXXXXXXXXX..",
+            "..X.X....X.X..",
+            "..X.X....X.X..",
+        };
+
+        static Icon MakePet(Color body, Color outline, Color eye)
+        {
+            Bitmap bmp = PetBitmap(body, outline, eye, Math.Max(16, SystemInformation.SmallIconSize.Width));
+            IntPtr h = bmp.GetHicon();
+            Icon icon = (Icon)Icon.FromHandle(h).Clone();
+            Native.DestroyIcon(h);
+            bmp.Dispose();
+            return icon;
+        }
+
+        // Also used by build.ps1 to make the exe's icon.
+        public static Bitmap PetBitmap(Color body, Color outline, Color eye, int size)
+        {
+            List<string> rows = new List<string>(Pet);
+            int gw = rows[0].Length + 2, gh = rows.Count + 2;   // +1 cell of outline on each side
+            int scale = Math.Max(1, size / gw);
+            int ox = (size - gw * scale) / 2, oy = (size - gh * scale) / 2;
+
+            char[,] cell = new char[gw, gh];
+            for (int y = 0; y < rows.Count; y++)
+                for (int x = 0; x < rows[y].Length; x++)
+                    cell[x + 1, y + 1] = rows[y][x];
+
+            Bitmap bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            using (SolidBrush bb = new SolidBrush(body))
+            using (SolidBrush ob = new SolidBrush(outline))
+            using (SolidBrush eb = new SolidBrush(eye))
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.None;
+                for (int y = 0; y < gh; y++)
+                    for (int x = 0; x < gw; x++)
+                    {
+                        char c = cell[x, y];
+                        SolidBrush b = null;
+                        if (c == 'X') b = bb;
+                        else if (c == 'E') b = eb;
+                        else
+                        {
+                            // Outline: any empty cell touching the body (including diagonals).
+                            for (int dy = -1; dy <= 1 && b == null; dy++)
+                                for (int dx = -1; dx <= 1 && b == null; dx++)
+                                {
+                                    int nx = x + dx, ny = y + dy;
+                                    if (nx >= 0 && ny >= 0 && nx < gw && ny < gh && (cell[nx, ny] == 'X' || cell[nx, ny] == 'E')) b = ob;
+                                }
+                        }
+                        if (b != null) g.FillRectangle(b, ox + x * scale, oy + y * scale, scale, scale);
+                    }
+            }
+            return bmp;
+        }
+
+        // Windows strips "&" from tray tooltips twice ("&" vanishes, "&&" shows an underline);
+        // "&&&" is what comes out as one "&" (checked on the real Windows 10 tray). Keeps within the 63-char limit.
+        public static string TrayText(string s)
+        {
+            if (s.Length > 63) s = s.Substring(0, 60) + "...";
+            string e = s.Replace("&", "&&&");
+            while (e.Length > 63 && s.Length > 4) { s = s.Substring(0, s.Length - 4) + "..."; e = s.Replace("&", "&&&"); }
+            return e;
+        }
+
+        DateTime SettingsStamp()
+        {
+            try { return File.Exists(Settings.FilePath) ? File.GetLastWriteTimeUtc(Settings.FilePath) : DateTime.MinValue; }
+            catch { return DateTime.MinValue; }
+        }
+
+        void Tick()
+        {
+            DateTime stamp = SettingsStamp();
+            if (stamp != settingsStamp)
+            {
+                settingsStamp = stamp;
+                settings = Settings.Load();
+                timer.Interval = settings.ScanIntervalMs;
+            }
+            if (scanning) return;
+            scanning = true;
+            Settings s = settings;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                ScanResult r = null;
+                string err = "";
+                try { r = Scanner.Scan(s); }
+                catch (Exception ex) { err = ex.GetType().Name + ": " + ex.Message; }
+                try
+                {
+                    invoker.BeginInvoke((MethodInvoker)delegate
+                    {
+                        scanning = false;
+                        lastError = err;
+                        if (r != null) Apply(r);
+                    });
+                }
+                catch { scanning = false; }
+            });
+        }
+
+        void Apply(ScanResult r)
+        {
+            string next = r.State;
+            if (next == "waking") return;   // keep the current color while Claude's tree is being built
+            if (next == "off") SetPetsOff();
+            else if (r.SawRows) UpdatePets(r);
+            // With the Code tab's session list in view, the session pets give the alerts (naming the session).
+            bool petsAlert = settings.SessionPets && r.SawRows;
+
+            // Debounce: the Stop button can blink off between steps, so require two "ready" scans in a row.
+            if (next == "ready" && (state == "working" || state == "needs"))
+            {
+                readyStreak++;
+                if (readyStreak < 2) return;
+            }
+            else readyStreak = 0;
+
+            if (next == state) { SetTip(next, r.Detail); return; }
+            string prev = state;
+            state = next;
+            bool alertOk = (!settings.OnlyWhenUnfocused || !r.Foreground) && !petsAlert;
+
+            if (next == "working" && (prev == "ready" || prev == "off")) workStart = DateTime.Now;
+            if (next == "needs" && alertOk)
+                Alert("Claude needs you", "Claude is waiting for your approval" + (r.Detail.Length > 0 ? " (" + r.Detail + ")" : "") + ".", true);
+            if (next == "ready" && prev == "working" && alertOk && workStart != DateTime.MinValue)
+            {
+                double secs = (DateTime.Now - workStart).TotalSeconds;
+                if (secs >= settings.MinSecondsForDonePopup)
+                    Alert("Claude is done", "Claude finished replying" + (secs >= 60 ? " after " + (int)(secs / 60) + "m " + (int)(secs % 60) + "s" : "") + ".", false);
+            }
+            if (next != "working" && next != "needs") workStart = DateTime.MinValue;
+
+            tray.Icon = icons[next];
+            SetTip(next, r.Detail);
+        }
+
+        // ---- One pet per session -------------------------------------------------------------
+        // Each Code session whose sidebar row says Running / Awaiting input / Unread response gets
+        // its own pet. Pets are reused in creation order and only hidden, never removed, so each
+        // slot keeps the same tray id and Windows remembers where you placed it.
+        class SessionPet
+        {
+            public NotifyIcon Icon;
+            public bool Active;
+            public string Title = "", Row = "", State = "";
+            public int Misses;
+            public DateTime WorkStart = DateTime.MinValue;
+        }
+        List<SessionPet> pets = new List<SessionPet>();
+        IntPtr claudeHwnd = IntPtr.Zero;
+
+        void UpdatePets(ScanResult r)
+        {
+            claudeHwnd = r.Hwnd;
+            if (!settings.SessionPets) { HideAllPets(); return; }
+            bool alertOk = !settings.OnlyWhenUnfocused || !r.Foreground;
+            Dictionary<string, SessionInfo> now = new Dictionary<string, SessionInfo>();
+            foreach (SessionInfo si in r.Sessions) now[si.Title] = si;
+            bool changed = false;
+            foreach (SessionPet p in pets)
+                if (p.Active && p.State == "off") { p.State = ""; p.Misses = 1; p.Icon.Visible = true; }   // Claude is back
+            UpdateMainVisible();
+
+            foreach (SessionPet p in pets)
+            {
+                if (!p.Active) continue;
+                SessionInfo si;
+                if (now.TryGetValue(p.Title, out si))
+                {
+                    now.Remove(p.Title);
+                    p.Misses = 0;
+                    p.Row = si.Row;
+                    if (si.State != p.State) SetPetState(p, si.State, alertOk);
+                }
+                else if (++p.Misses >= 2)
+                {
+                    if (RowExists(r, p.Title))
+                    {
+                        // The row has no status any more: it finished while you were looking at it, or you read it.
+                        // Keep the pet, green, until the session runs again.
+                        p.Misses = 0;
+                        if (p.State != "idle")
+                        {
+                            if (p.State == "working") PetAlertDone(p, alertOk);
+                            SetPetState(p, "idle", false);
+                        }
+                    }
+                    else if (p.Misses >= 3)
+                    {
+                        // The session left the sidebar (archived, deleted or renamed).
+                        p.Active = false;
+                        p.Icon.Visible = false;
+                        changed = true;
+                    }
+                }
+            }
+            foreach (SessionInfo si in now.Values)
+            {
+                SessionPet p = null;
+                foreach (SessionPet q in pets) if (!q.Active) { p = q; break; }
+                if (p == null) p = NewPet();
+                p.Active = true; p.Misses = 0;
+                p.Title = si.Title; p.Row = si.Row; p.State = "";
+                SetPetState(p, si.State, alertOk && si.State == "needs");
+                p.Icon.Visible = true;
+                changed = true;
+            }
+            if (changed) SavePets();
+        }
+
+        // The pet list is kept in pets.txt (one session title per line) so the pets come back after a restart.
+        static string PetsFile { get { return Path.Combine(Settings.Dir, "pets.txt"); } }
+
+        // The overall pet only shows when asked for, or when there are no session pets (so the menu stays reachable).
+        void UpdateMainVisible()
+        {
+            bool anyPet = false;
+            foreach (SessionPet p in pets) if (p.Active && p.Icon.Visible) anyPet = true;
+            bool show = settings.MainPet || !settings.SessionPets || !anyPet;
+            if (tray.Visible != show) tray.Visible = show;
+        }
+
+        // Balloons need a visible icon to come from.
+        NotifyIcon BalloonIcon()
+        {
+            if (tray.Visible) return tray;
+            foreach (SessionPet p in pets) if (p.Active && p.Icon.Visible) return p.Icon;
+            return tray;
+        }
+
+        void SavePets()
+        {
+            UpdateMainVisible();
+            try
+            {
+                Directory.CreateDirectory(Settings.Dir);
+                StringBuilder sb = new StringBuilder();
+                foreach (SessionPet p in pets) if (p.Active) sb.AppendLine(p.Title);
+                File.WriteAllText(PetsFile, sb.ToString(), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        void LoadPets()
+        {
+            try
+            {
+                if (!settings.SessionPets || !File.Exists(PetsFile)) return;
+                foreach (string raw in File.ReadAllLines(PetsFile))
+                {
+                    string t = raw.Trim();
+                    if (t.Length == 0) continue;
+                    SessionPet p = NewPet();
+                    p.Active = true; p.Title = t; p.Row = t; p.State = "";
+                    SetPetState(p, "off", false);   // hidden until Claude is seen running
+                    p.Icon.Visible = false;
+                }
+            }
+            catch { }
+            UpdateMainVisible();
+        }
+
+        // Claude closed: the session pets step aside (remembered, not removed) and one black pet shows instead.
+        void SetPetsOff()
+        {
+            foreach (SessionPet p in pets)
+                if (p.Active && p.State != "off") { SetPetState(p, "off", false); p.Icon.Visible = false; }
+            UpdateMainVisible();
+        }
+
+        static bool RowExists(ScanResult r, string title)
+        {
+            foreach (string n in r.RowNames)
+                if (n == title || n.StartsWith(title + " ")) return true;
+            return false;
+        }
+
+        void ClearStandbyPets()
+        {
+            foreach (SessionPet p in pets)
+                if (p.Active && (p.State == "idle" || p.State == "done")) { p.Active = false; p.State = ""; p.Icon.Visible = false; }
+            SavePets();
+        }
+
+        SessionPet NewPet()
+        {
+            SessionPet p = new SessionPet();
+            p.Icon = new NotifyIcon();
+            p.Icon.ContextMenuStrip = tray.ContextMenuStrip;
+            p.Icon.MouseClick += delegate (object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenPet(p); };
+            p.Icon.BalloonTipClicked += delegate { OpenPet(p); };
+            pets.Add(p);
+            return p;
+        }
+
+        void SetPetState(SessionPet p, string st, bool alertOk)
+        {
+            string prev = p.State;
+            p.State = st;
+            if (st == "working" && prev != "working") p.WorkStart = DateTime.Now;
+            if (st == "needs" && prev != "needs" && alertOk)
+                PetAlert(p, ShortTitle(p.Title) + " needs you", "It's waiting for your answer or approval. Click to open it.", true);
+            if (st == "done" && prev == "working") PetAlertDone(p, alertOk);
+            p.Icon.Icon = icons[st == "done" || st == "idle" ? "ready" : st];
+            string label = st == "working" ? "working" : st == "needs" ? "needs you" : st == "done" ? "done, unread" : st == "off" ? "Claude is closed" : "done";
+            string tip = ShortTitle(p.Title) + ": " + label;
+            if (tip.Length > 63) tip = ShortTitle(p.Title).Substring(0, Math.Max(0, 60 - label.Length - 2)) + "...: " + label;
+            p.Icon.Text = TrayText(tip);
+        }
+
+        void PetAlertDone(SessionPet p, bool alertOk)
+        {
+            if (!alertOk || p.WorkStart == DateTime.MinValue) return;
+            double secs = (DateTime.Now - p.WorkStart).TotalSeconds;
+            p.WorkStart = DateTime.MinValue;
+            if (secs < settings.MinSecondsForDonePopup) return;
+            PetAlert(p, ShortTitle(p.Title) + " is done",
+                "Claude finished" + (secs >= 60 ? " after " + (int)(secs / 60) + "m " + (int)(secs % 60) + "s" : "") + ". Click to open it.", false);
+        }
+
+        void PetAlert(SessionPet p, string title, string text, bool urgent)
+        {
+            if (title.Length > 63) title = title.Substring(0, 60) + "...";
+            if (settings.Sounds)
+            {
+                if (urgent) System.Media.SystemSounds.Exclamation.Play();
+                else System.Media.SystemSounds.Asterisk.Play();
+            }
+            if (settings.Popups)
+            {
+                // Windows shows a balloon from the icon that raised it; a hidden pet can't, so use the main one.
+                NotifyIcon from = p.Icon.Visible ? p.Icon : BalloonIcon();
+                from.ShowBalloonTip(6000, title, text, urgent ? ToolTipIcon.Warning : ToolTipIcon.Info);
+            }
+        }
+
+        // Session titles start with a label like "[In Progress] ": drop it to keep tooltips short.
+        static string ShortTitle(string t)
+        {
+            if (t.StartsWith("["))
+            {
+                int i = t.IndexOf("] ");
+                if (i > 0 && i < 20) return t.Substring(i + 2);
+            }
+            return t;
+        }
+
+        void OpenPet(SessionPet p)
+        {
+            IntPtr h = claudeHwnd;
+            if (h == IntPtr.Zero) return;
+            if (Native.IsIconic(h)) Native.ShowWindow(h, 9);   // SW_RESTORE
+            Native.SetForegroundWindow(h);
+            string row = p.Row, title = p.Title;
+            ThreadPool.QueueUserWorkItem(delegate { Scanner.OpenSession(h, row, title); });
+        }
+
+        void HideAllPets()
+        {
+            foreach (SessionPet p in pets) { p.Active = false; p.State = ""; p.Icon.Visible = false; }
+            UpdateMainVisible();
+        }
+
+        // Tray tooltips are limited to 63 characters.
+        void SetTip(string st, string detail)
+        {
+            string label = st == "off" ? "Claude is closed" : st == "ready" ? "Claude is ready" : st == "working" ? "Claude is working" : "Claude needs you";
+            string tip = label + (detail != null && detail.Length > 0 ? ": " + detail : "");
+            tip = TrayText(tip);
+            if (tray.Text != tip) tray.Text = tip;
+        }
+
+        void Alert(string title, string text, bool urgent)
+        {
+            if (settings.Sounds)
+            {
+                if (urgent) System.Media.SystemSounds.Exclamation.Play();
+                else System.Media.SystemSounds.Asterisk.Play();
+            }
+            if (settings.Popups)
+                BalloonIcon().ShowBalloonTip(6000, title, text, urgent ? ToolTipIcon.Warning : ToolTipIcon.Info);
+        }
+
+        bool StartsWithWindows
+        {
+            get
+            {
+                try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey)) { return k != null && k.GetValue(RunName) != null; } }
+                catch { return false; }
+            }
+            set
+            {
+                try
+                {
+                    using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
+                    {
+                        if (value) k.SetValue(RunName, "\"" + Application.ExecutablePath + "\"");
+                        else k.DeleteValue(RunName, false);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        ToolStripMenuItem Check(string text, bool on, EventHandler click)
+        {
+            ToolStripMenuItem i = new ToolStripMenuItem(text);
+            i.Checked = on;
+            i.Click += click;
+            return i;
+        }
+
+        void BuildMenu()
+        {
+            ContextMenuStrip m = tray.ContextMenuStrip;
+            m.Items.Clear();
+            ToolStripMenuItem title = new ToolStripMenuItem("Claude Light " + Program.Version);
+            title.Font = new Font(title.Font, FontStyle.Bold);
+            title.Enabled = false;
+            m.Items.Add(title);
+            int busy = 0, waiting = 0, done = 0;
+            foreach (SessionPet p in pets)
+            {
+                if (!p.Active) continue;
+                if (p.State == "working") busy++;
+                else if (p.State == "needs") waiting++;
+                else if (p.State == "done" || p.State == "idle") done++;
+            }
+            string label;
+            if (state == "off") label = "Claude is closed";
+            else if (busy + waiting + done > 0)
+                label = busy + " working, " + waiting + " waiting for you, " + done + " done";
+            else label = state == "ready" ? "Claude is ready" : state == "working" ? "Claude is working..." : state == "needs" ? "Claude needs you" : "Starting...";
+            ToolStripMenuItem head = new ToolStripMenuItem(label);
+            head.Image = icons[state == "waking" ? "off" : state].ToBitmap();
+            head.Enabled = false;
+            m.Items.Add(head);
+            if (lastError.Length > 0)
+            {
+                ToolStripMenuItem err = new ToolStripMenuItem("Last scan error: " + (lastError.Length > 60 ? lastError.Substring(0, 60) + "..." : lastError));
+                err.Enabled = false;
+                m.Items.Add(err);
+            }
+
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Check("Pop-up alerts", settings.Popups, delegate { settings.Popups = !settings.Popups; SaveSettings(); }));
+            m.Items.Add(Check("Sounds", settings.Sounds, delegate { settings.Sounds = !settings.Sounds; SaveSettings(); }));
+            m.Items.Add(Check("Only alert when Claude isn't the active window", settings.OnlyWhenUnfocused,
+                delegate { settings.OnlyWhenUnfocused = !settings.OnlyWhenUnfocused; SaveSettings(); }));
+
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Check("One pet per session", settings.SessionPets, delegate { settings.SessionPets = !settings.SessionPets; SaveSettings(); if (!settings.SessionPets) HideAllPets(); else UpdateMainVisible(); }));
+            m.Items.Add(Check("Show overall pet", settings.MainPet, delegate { settings.MainPet = !settings.MainPet; SaveSettings(); UpdateMainVisible(); }));
+            ToolStripMenuItem clear = new ToolStripMenuItem("Remove finished (green) pets");
+            clear.Enabled = done > 0;
+            clear.Click += delegate { ClearStandbyPets(); };
+            m.Items.Add(clear);
+            if (Installer.IsWindows10() && !Installer.AllIconsShown())
+            {
+                ToolStripMenuItem all = new ToolStripMenuItem("Keep all pets on the taskbar...");
+                all.Click += delegate { Installer.ShowAllIcons(); };
+                m.Items.Add(all);
+            }
+
+            m.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem trouble = new ToolStripMenuItem("Troubleshooting");
+            ToolStripMenuItem scan = new ToolStripMenuItem(diagnosing ? "Scanning... (keep Claude replying)" : "Scan Claude's buttons (15 seconds)...");
+            scan.Enabled = !diagnosing;
+            scan.Click += delegate { RunDiagnostic(); };
+            trouble.DropDownItems.Add(scan);
+            ToolStripMenuItem open = new ToolStripMenuItem("Open settings file");
+            open.Click += delegate { SaveIfMissing(); try { Process.Start("notepad.exe", "\"" + Settings.FilePath + "\""); } catch { } };
+            trouble.DropDownItems.Add(open);
+            m.Items.Add(trouble);
+            m.Items.Add(Check("Start with Windows", StartsWithWindows, delegate { StartsWithWindows = !StartsWithWindows; }));
+            if (Installer.IsInstalledCopy())
+            {
+                ToolStripMenuItem un = new ToolStripMenuItem("Uninstall Claude Light...");
+                un.Click += delegate { try { Process.Start(Installer.ExePath, "/uninstall"); } catch { } };
+                m.Items.Add(un);
+            }
+            ToolStripMenuItem exit = new ToolStripMenuItem("Exit");
+            exit.Click += delegate { Quit(); };
+            m.Items.Add(exit);
+        }
+
+        bool quitting = false;
+        void Quit()
+        {
+            if (quitting) return;
+            quitting = true;
+            timer.Stop();
+            foreach (SessionPet p in pets) { p.Icon.Visible = false; p.Icon.Dispose(); }
+            tray.Visible = false; tray.Dispose(); ExitThread();
+        }
+
+        // Waits for "ClaudeLight.exe /quit" from another process (used when updating the exe).
+        void ListenForQuit()
+        {
+            EventWaitHandle q = new EventWaitHandle(false, EventResetMode.AutoReset, Program.QuitEventName);
+            Thread t = new Thread(delegate ()
+            {
+                q.WaitOne();
+                try { invoker.BeginInvoke((MethodInvoker)delegate { Quit(); }); } catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void SaveSettings() { settings.Save(); settingsStamp = SettingsStamp(); }
+        void SaveIfMissing() { if (!File.Exists(Settings.FilePath)) SaveSettings(); }
+
+        void RunDiagnostic()
+        {
+            diagnosing = true;
+            tray.ShowBalloonTip(5000, "Claude Light scan started",
+                "Send Claude a message now so it's replying (and trigger an Allow prompt if you can). Scanning for 15 seconds...", ToolTipIcon.Info);
+            Settings s = settings;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string report;
+                try { report = Scanner.DiagnosticScan(s, 15); }
+                catch (Exception ex) { report = "Scan failed: " + ex; }
+                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ClaudeLight-scan.txt");
+                try { File.WriteAllText(path, report, Encoding.UTF8); } catch { }
+                invoker.BeginInvoke((MethodInvoker)delegate
+                {
+                    diagnosing = false;
+                    try { Process.Start("notepad.exe", "\"" + path + "\""); } catch { }
+                });
+            });
+        }
+    }
+}
