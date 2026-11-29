@@ -28,8 +28,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Claude Light")]
 [assembly: AssemblyProduct("Claude Light")]
-[assembly: AssemblyDescription("Tray status pets for the Claude desktop app")]
-[assembly: AssemblyCopyright("MIT License")]
+[assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
+[assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
 [assembly: AssemblyVersion("1.0.0.0")]
 [assembly: AssemblyFileVersion("1.0.0.0")]
 [assembly: AssemblyInformationalVersion("1.0")]
@@ -126,7 +126,8 @@ namespace ClaudeLight
                       "It puts a little pet by your clock for each Claude session:\n" +
                       "yellow = working, red = needs you, green = done, black = Claude closed.\n\n" +
                       "It installs for your Windows user only (no admin needed) and starts with Windows.\n" +
-                      "You can remove it any time from Settings > Apps, or from its right-click menu.";
+                      "You can remove it any time from Settings > Apps, or from its right-click menu.\n\n" +
+                      "Claude Light is an independent project; it is not made, endorsed or supported by Anthropic.";
                 if (MessageBox.Show(msg, "Claude Light", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             }
             try
@@ -1289,7 +1290,7 @@ namespace ClaudeLight
         {
             ContextMenuStrip m = tray.ContextMenuStrip;
             m.Items.Clear();
-            ToolStripMenuItem title = new ToolStripMenuItem("Claude Light " + Program.Version);
+            ToolStripMenuItem title = new ToolStripMenuItem("Claude Light " + Program.Version + " (unofficial)");
             title.Font = new Font(title.Font, FontStyle.Bold);
             title.Enabled = false;
             m.Items.Add(title);

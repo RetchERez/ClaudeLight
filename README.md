@@ -18,7 +18,9 @@ A little pixel pet by your clock for every Claude session you're working in. Eac
 - Get a pop-up and a sound when a session finishes or needs you (only while Claude isn't the window you're in, so it doesn't nag)
 - Right-click any pet for options
 
-Made for the **Claude desktop app on Windows** (the Code tab's sessions). Unofficial; not made by or affiliated with Anthropic.
+Made for the **Claude desktop app on Windows** (the Code tab's sessions).
+
+> **Not an official app.** Claude Light is an independent project; it is not made, endorsed or supported by Anthropic. See [Disclaimer](#disclaimer).
 
 ## Install
 
@@ -86,6 +88,12 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 This writes `dist\ClaudeLight.exe`. It also draws the app icon (`assets\ClaudeLight.ico`) and the color preview (`assets\pets.png`) from the app's own pet drawing. Run `ClaudeLight.exe /portable` to try a build without installing it.
 
 Command-line options: `/install` (install without asking), `/uninstall` (add `/quiet` to skip the prompts), `/quit` (close a running copy), `/portable` (run without installing).
+
+## Disclaimer
+
+Claude Light is an independent, unofficial project. It is not made, endorsed, sponsored or supported by Anthropic, and it isn't affiliated with Anthropic in any way. "Claude" is a trademark of Anthropic, PBC, and is used here only to say which app Claude Light works with.
+
+Claude Light works by reading what the Claude desktop app shows on screen, so a Claude update can change or break it at any time. Please report problems here, not to Anthropic. The software is provided as is, without warranty; see the [license](LICENSE).
 
 ## License
 

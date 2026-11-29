@@ -18,4 +18,6 @@ It installs for your Windows user only (no admin), starts with Windows, and can 
 - Pop-ups and sounds when a session finishes or needs you, naming the session
 - One-file install with a Start menu entry, start with Windows, and Uninstall in Settings > Apps
 
-Requires Windows 10 or 11 and the Claude desktop app; tested on Windows 10 22H2 with Claude desktop 6.28899. Unofficial; not made by or affiliated with Anthropic.
+Requires Windows 10 or 11 and the Claude desktop app; tested on Windows 10 22H2 with Claude desktop 6.28899.
+
+**Not an official app.** Claude Light is an independent project; it is not made, endorsed or supported by Anthropic. "Claude" is a trademark of Anthropic, PBC, used only to say which app this works with. Please report problems on this repo, not to Anthropic.
