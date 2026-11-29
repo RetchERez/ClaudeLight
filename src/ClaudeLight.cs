@@ -30,15 +30,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Light")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
-[assembly: AssemblyInformationalVersion("1.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyInformationalVersion("1.1")]
 
 namespace ClaudeLight
 {
     static class Program
     {
-        public const string Version = "1.0";
+        public const string Version = "1.1";
         public const string QuitEventName = "Local\\ClaudeLightQuit";
         public const string MutexName = "Local\\ClaudeLightDesktopTray";
 
@@ -94,6 +94,106 @@ namespace ClaudeLight
                 }
                 catch { }
             }
+        }
+    }
+
+    // Two short, soft chimes made in code (no sound files): a rising two-note "done" and a brighter
+    // double "needs you". Sine tones with a quick fade-in and a gentle fade-out, at moderate volume.
+    static class Chimes
+    {
+        static byte[] done, needs;
+
+        public static void PlayDone() { Play(ref done, new double[] { 783.99, 1046.50 }, 0.13, 0.42); }    // G5 -> C6
+        public static void PlayNeeds() { Play(ref needs, new double[] { 1174.66, 1174.66 }, 0.16, 0.30); } // D6, D6
+
+        static void Play(ref byte[] cache, double[] notes, double gap, double ring)
+        {
+            try
+            {
+                if (cache == null) cache = MakeWav(notes, gap, ring);
+                byte[] wav = cache;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { using (MemoryStream ms = new MemoryStream(wav)) using (System.Media.SoundPlayer sp = new System.Media.SoundPlayer(ms)) sp.PlaySync(); }
+                    catch { }
+                });
+            }
+            catch { }
+        }
+
+        // 16-bit mono PCM WAV. Each note starts "gap" seconds after the previous one and rings for "ring" seconds.
+        static byte[] MakeWav(double[] notes, double gap, double ring)
+        {
+            const int rate = 44100;
+            const double volume = 0.22;
+            int total = (int)(rate * (gap * (notes.Length - 1) + ring + 0.05));
+            double[] mix = new double[total];
+            for (int n = 0; n < notes.Length; n++)
+            {
+                int start = (int)(rate * gap * n), len = (int)(rate * ring);
+                for (int i = 0; i < len && start + i < total; i++)
+                {
+                    double t = (double)i / rate;
+                    double attack = Math.Min(1.0, t / 0.006);                 // 6 ms fade-in, no click
+                    double decay = Math.Exp(-t * 7.0) * (1.0 - (double)i / len); // soft ring that reaches zero
+                    double tone = Math.Sin(2 * Math.PI * notes[n] * t) + 0.18 * Math.Sin(4 * Math.PI * notes[n] * t);
+                    mix[start + i] += tone * attack * decay;
+                }
+            }
+            using (MemoryStream ms = new MemoryStream())
+            using (BinaryWriter w = new BinaryWriter(ms))
+            {
+                w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + total * 2); w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+                w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(rate); w.Write(rate * 2); w.Write((short)2); w.Write((short)16);
+                w.Write(Encoding.ASCII.GetBytes("data")); w.Write(total * 2);
+                for (int i = 0; i < total; i++)
+                {
+                    double v = Math.Max(-1.0, Math.Min(1.0, mix[i] * volume));
+                    w.Write((short)(v * 32767));
+                }
+                w.Flush();
+                return ms.ToArray();
+            }
+        }
+    }
+
+    // Pop-ups that never make Windows' own notification sound (NotifyIcon.ShowBalloonTip can't ask for that).
+    static class Balloon
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct NOTIFYICONDATA
+        {
+            public int cbSize; public IntPtr hWnd; public int uID; public int uFlags; public int uCallbackMessage; public IntPtr hIcon;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string szTip;
+            public int dwState; public int dwStateMask;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string szInfo;
+            public int uTimeoutOrVersion;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string szInfoTitle;
+            public int dwInfoFlags; public Guid guidItem; public IntPtr hBalloonIcon;
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIcon(int msg, ref NOTIFYICONDATA data);
+        const int NIM_MODIFY = 1, NIF_INFO = 0x10, NIIF_INFO = 1, NIIF_WARNING = 2, NIIF_NOSOUND = 0x10;
+
+        public static void Show(NotifyIcon icon, string title, string text, bool warning)
+        {
+            try
+            {
+                BindingFlags bf = BindingFlags.Instance | BindingFlags.NonPublic;
+                object window = typeof(NotifyIcon).GetField("window", bf).GetValue(icon);
+                int id = (int)typeof(NotifyIcon).GetField("id", bf).GetValue(icon);
+                NOTIFYICONDATA d = new NOTIFYICONDATA();
+                d.cbSize = Marshal.SizeOf(typeof(NOTIFYICONDATA));
+                d.hWnd = ((NativeWindow)window).Handle;
+                d.uID = id;
+                d.uFlags = NIF_INFO;
+                d.szInfoTitle = title.Length > 63 ? title.Substring(0, 63) : title;
+                d.szInfo = text.Length > 255 ? text.Substring(0, 255) : text;
+                d.uTimeoutOrVersion = 6000;
+                d.dwInfoFlags = (warning ? NIIF_WARNING : NIIF_INFO) | NIIF_NOSOUND;
+                if (d.hWnd != IntPtr.Zero && Shell_NotifyIcon(NIM_MODIFY, ref d)) return;
+            }
+            catch { }
+            icon.ShowBalloonTip(6000, title, text, warning ? ToolTipIcon.Warning : ToolTipIcon.Info);   // fallback
         }
     }
 
@@ -312,7 +412,7 @@ namespace ClaudeLight
     class Settings
     {
         public bool Popups = true;
-        public bool Sounds = true;
+        public bool Sounds = false;   // off by default (1.1)
         public bool OnlyWhenUnfocused = true;
         public int MinSecondsForDonePopup = 3;
         public int ScanIntervalMs = 1000;
@@ -329,7 +429,7 @@ namespace ClaudeLight
         public bool SessionPets = true;   // one extra pet per busy / waiting / finished session
         public bool MainPet = false;      // the overall pet; shown anyway while there are no session pets
 
-        const int CurrentVersion = 3;
+        const int CurrentVersion = 4;   // 4 = 1.1: sounds became off by default
         int version = 0;
 
         public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeLight"); } }
@@ -387,7 +487,12 @@ namespace ClaudeLight
                     if (lists.TryGetValue("nr", out l)) s.NeedsRows = l;
                     if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
                 }
-                else { s.version = CurrentVersion; s.Save(); }
+                else
+                {
+                    // Settings from 1.0 had sounds on by default; 1.1 turns them off once (you can turn them back on).
+                    if (s.version < 4) s.Sounds = false;
+                    s.version = CurrentVersion; s.Save();
+                }
             }
             catch { }
             return s;
@@ -838,9 +943,9 @@ namespace ClaudeLight
             if (firstRun)
             {
                 StartsWithWindows = true;
-                tray.ShowBalloonTip(10000, "Claude Light is running",
+                Balloon.Show(tray, "Claude Light is running",
                     "Each Claude session you use gets its own pet here. Yellow = working, red = needs you, green = done. Hover for the name, click to open it, right-click for options.",
-                    ToolTipIcon.Info);
+                    false);
             }
 
             timer = new System.Windows.Forms.Timer();
@@ -1195,16 +1300,12 @@ namespace ClaudeLight
         void PetAlert(SessionPet p, string title, string text, bool urgent)
         {
             if (title.Length > 63) title = title.Substring(0, 60) + "...";
-            if (settings.Sounds)
-            {
-                if (urgent) System.Media.SystemSounds.Exclamation.Play();
-                else System.Media.SystemSounds.Asterisk.Play();
-            }
+            if (settings.Sounds) { if (urgent) Chimes.PlayNeeds(); else Chimes.PlayDone(); }
             if (settings.Popups)
             {
                 // Windows shows a balloon from the icon that raised it; a hidden pet can't, so use the main one.
                 NotifyIcon from = p.Icon.Visible ? p.Icon : BalloonIcon();
-                from.ShowBalloonTip(6000, title, text, urgent ? ToolTipIcon.Warning : ToolTipIcon.Info);
+                Balloon.Show(from, title, text, urgent);
             }
         }
 
@@ -1248,13 +1349,8 @@ namespace ClaudeLight
 
         void Alert(string title, string text, bool urgent)
         {
-            if (settings.Sounds)
-            {
-                if (urgent) System.Media.SystemSounds.Exclamation.Play();
-                else System.Media.SystemSounds.Asterisk.Play();
-            }
-            if (settings.Popups)
-                BalloonIcon().ShowBalloonTip(6000, title, text, urgent ? ToolTipIcon.Warning : ToolTipIcon.Info);
+            if (settings.Sounds) { if (urgent) Chimes.PlayNeeds(); else Chimes.PlayDone(); }
+            if (settings.Popups) Balloon.Show(BalloonIcon(), title, text, urgent);
         }
 
         bool StartsWithWindows
@@ -1320,7 +1416,20 @@ namespace ClaudeLight
 
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Check("Pop-up alerts", settings.Popups, delegate { settings.Popups = !settings.Popups; SaveSettings(); }));
-            m.Items.Add(Check("Sounds", settings.Sounds, delegate { settings.Sounds = !settings.Sounds; SaveSettings(); }));
+            ToolStripMenuItem sounds = new ToolStripMenuItem("Sounds");
+            sounds.DropDownItems.Add(Check("Play sounds", settings.Sounds, delegate
+            {
+                settings.Sounds = !settings.Sounds; SaveSettings();
+                if (settings.Sounds) Chimes.PlayDone();   // let you hear what you turned on
+            }));
+            ToolStripMenuItem hearDone = new ToolStripMenuItem("Preview \"done\"");
+            hearDone.Click += delegate { Chimes.PlayDone(); };
+            sounds.DropDownItems.Add(hearDone);
+            ToolStripMenuItem hearNeeds = new ToolStripMenuItem("Preview \"needs you\"");
+            hearNeeds.Click += delegate { Chimes.PlayNeeds(); };
+            sounds.DropDownItems.Add(hearNeeds);
+            sounds.Checked = settings.Sounds;
+            m.Items.Add(sounds);
             m.Items.Add(Check("Only alert when Claude isn't the active window", settings.OnlyWhenUnfocused,
                 delegate { settings.OnlyWhenUnfocused = !settings.OnlyWhenUnfocused; SaveSettings(); }));
 
@@ -1393,8 +1502,8 @@ namespace ClaudeLight
         void RunDiagnostic()
         {
             diagnosing = true;
-            tray.ShowBalloonTip(5000, "Claude Light scan started",
-                "Send Claude a message now so it's replying (and trigger an Allow prompt if you can). Scanning for 15 seconds...", ToolTipIcon.Info);
+            Balloon.Show(BalloonIcon(), "Claude Light scan started",
+                "Send Claude a message now so it's replying (and trigger an Allow prompt if you can). Scanning for 15 seconds...", false);
             Settings s = settings;
             ThreadPool.QueueUserWorkItem(delegate
             {

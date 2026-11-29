@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1 (2026-11-28)
+
+- Sounds are off by default; updating from 1.0 turns them off once, and you can turn them back on under Sounds in the menu
+- New sounds: a soft two-note chime for "done" and a brighter double chime for "needs you", instead of the stock Windows dings
+- Pop-ups no longer play Windows' notification sound, so there's never a double sound
+- Sounds menu with previews of both chimes
+
 ## 1.0 (2026-11-28)
 
 First release.
