@@ -59,7 +59,7 @@ Right-click any pet:
 - **One pet per session**: turn off to get a single pet for everything instead
 - **Show overall pet**: an extra pet that sums up all sessions
 - **Remove finished (green) pets**
-- **Troubleshooting**: scan Claude's buttons, open the settings file
+- **Troubleshooting**: scan Claude's buttons, open the settings file, open the log file (each pet's color changes and clicks)
 - **Start with Windows**, **Uninstall**, **Exit**
 
 Settings are kept in `%LOCALAPPDATA%\ClaudeLight\settings.ini`. Claude Light reloads it as soon as you save it.
