@@ -69,6 +69,31 @@ namespace ClaudeLight
         }
     }
 
+    // A small text log for troubleshooting: %LOCALAPPDATA%\ClaudeLight\log.txt (kept under ~200 KB).
+    static class Log
+    {
+        static readonly object gate = new object();
+        public static string FilePath { get { return Path.Combine(Settings.Dir, "log.txt"); } }
+        public static void Write(string line)
+        {
+            lock (gate)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Settings.Dir);
+                    FileInfo fi = new FileInfo(FilePath);
+                    if (fi.Exists && fi.Length > 200 * 1024)
+                    {
+                        string[] lines = File.ReadAllLines(FilePath);
+                        File.WriteAllLines(FilePath, lines.Length > 500 ? new List<string>(lines).GetRange(lines.Length - 500, 500).ToArray() : lines);
+                    }
+                    File.AppendAllText(FilePath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + line + Environment.NewLine, Encoding.UTF8);
+                }
+                catch { }
+            }
+        }
+    }
+
     // Per-user install: no admin rights. The exe copies itself to %LOCALAPPDATA%\Programs\ClaudeLight,
     // starts with Windows, gets a Start menu shortcut and an entry in Settings > Apps with Uninstall.
     static class Installer
@@ -567,25 +592,55 @@ namespace ClaudeLight
         }
 
         // Opens a session in Claude by invoking its sidebar row (the same as clicking it).
+        // Retries for up to 3 seconds: right after the window is restored or brought to the front, Claude's
+        // session list can take a moment to be readable. A collapsed sidebar is opened first.
         public static void OpenSession(IntPtr hwnd, string row, string title)
         {
-            try
+            DateTime until = DateTime.Now.AddSeconds(3);
+            bool triedSidebar = false;
+            int links = 0;
+            while (true)
             {
-                AutomationElement root = AutomationElement.FromHandle(hwnd);
-                AutomationElementCollection links = root.FindAll(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink));
-                AutomationElement best = null;
-                foreach (AutomationElement l in links)
+                try
                 {
-                    string n = l.Current.Name ?? "";
-                    if (n == row) { best = l; break; }
-                    if (best == null && (n == title || n.StartsWith(title + " "))) best = l;   // its status may have changed since
+                    AutomationElement root = AutomationElement.FromHandle(hwnd);
+                    AutomationElementCollection all = root.FindAll(TreeScope.Descendants, new OrCondition(
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink),
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)));
+                    AutomationElement best = null, showSidebar = null;
+                    links = 0;
+                    foreach (AutomationElement l in all)
+                    {
+                        string n = l.Current.Name ?? "";
+                        if (l.Current.ControlType == ControlType.Button)
+                        {
+                            if (n == "Show sidebar") showSidebar = l;
+                            continue;
+                        }
+                        links++;
+                        if (n == row) { best = l; break; }
+                        if (best == null && (n == title || n.StartsWith(title + " "))) best = l;   // its status may have changed since
+                    }
+                    object pat;
+                    if (best != null && best.TryGetCurrentPattern(InvokePattern.Pattern, out pat))
+                    {
+                        ((InvokePattern)pat).Invoke();
+                        Log.Write("open: opened \"" + title + "\"");
+                        return;
+                    }
+                    if (showSidebar != null && !triedSidebar && showSidebar.TryGetCurrentPattern(InvokePattern.Pattern, out pat))
+                    {
+                        triedSidebar = true;
+                        ((InvokePattern)pat).Invoke();
+                        Log.Write("open: opened Claude's sidebar first");
+                    }
+                    else if (links == 0) Wake(hwnd);
                 }
-                if (best == null) return;
-                object p;
-                if (best.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+                catch (Exception ex) { Log.Write("open: " + ex.GetType().Name + ": " + ex.Message); }
+                if (DateTime.Now > until) break;
+                Thread.Sleep(300);
             }
-            catch { }
+            Log.Write("open: couldn't find \"" + title + "\" in Claude's session list (" + links + " rows)");
         }
 
         static AutomationElementCollection FindButtonsAndRows(AutomationElement root)
@@ -1103,6 +1158,7 @@ namespace ClaudeLight
         {
             string prev = p.State;
             p.State = st;
+            if (st != prev) Log.Write("pet: \"" + p.Title + "\" " + (prev.Length > 0 ? prev : "new") + " -> " + st);
             if (st == "working" && prev != "working") p.WorkStart = DateTime.Now;
             if (st == "needs" && prev != "needs" && alertOk)
                 PetAlert(p, ShortTitle(p.Title) + " needs you", "It's waiting for your answer or approval. Click to open it.", true);
@@ -1153,8 +1209,10 @@ namespace ClaudeLight
 
         void OpenPet(SessionPet p)
         {
-            IntPtr h = claudeHwnd;
-            if (h == IntPtr.Zero) return;
+            IntPtr h = Scanner.FindClaude(settings.ProcessNames).Hwnd;
+            if (h == IntPtr.Zero) h = claudeHwnd;
+            Log.Write("click: \"" + p.Title + "\" (" + p.State + ")");
+            if (h == IntPtr.Zero) { Log.Write("open: no Claude window found"); return; }
             if (Native.IsIconic(h)) Native.ShowWindow(h, 9);   // SW_RESTORE
             Native.SetForegroundWindow(h);
             string row = p.Row, title = p.Title;
@@ -1277,6 +1335,10 @@ namespace ClaudeLight
             ToolStripMenuItem open = new ToolStripMenuItem("Open settings file");
             open.Click += delegate { SaveIfMissing(); try { Process.Start("notepad.exe", "\"" + Settings.FilePath + "\""); } catch { } };
             trouble.DropDownItems.Add(open);
+            ToolStripMenuItem log = new ToolStripMenuItem("Open log file");
+            log.Enabled = File.Exists(Log.FilePath);
+            log.Click += delegate { try { Process.Start("notepad.exe", "\"" + Log.FilePath + "\""); } catch { } };
+            trouble.DropDownItems.Add(log);
             m.Items.Add(trouble);
             m.Items.Add(Check("Start with Windows", StartsWithWindows, delegate { StartsWithWindows = !StartsWithWindows; }));
             if (Installer.IsInstalledCopy())
