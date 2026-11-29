@@ -13,3 +13,5 @@ First release.
 - One-file install for your Windows user (no admin), with a Start menu entry, start with Windows, and Uninstall in Settings > Apps
 - Windows 10: a menu option to keep every pet on the taskbar instead of behind the ^ arrow
 - Button names and status words live in a settings file, so a Claude update that renames them can be fixed without a new build
+- Troubleshooting menu: scan Claude's buttons, open the settings file, open a log of each pet's changes and clicks
+- Clearly marked as unofficial; not made, endorsed or supported by Anthropic

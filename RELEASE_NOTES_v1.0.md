@@ -14,9 +14,14 @@ It installs for your Windows user only (no admin), starts with Windows, and can 
 
 - One tray pet per Claude desktop session: yellow while it works, red when it needs you, green when it's done
 - While the Claude app is closed, a single black pet stands in for all of them
+- Pixel-sharp at any display scaling
 - Hover a pet for the session's name and state; click it to open that session in Claude
 - Pop-ups and sounds when a session finishes or needs you, naming the session
+- Pets stay until their session leaves Claude's sidebar, and come back after a restart
 - One-file install with a Start menu entry, start with Windows, and Uninstall in Settings > Apps
+- Troubleshooting menu with a button scan, the settings file and a log
+
+To update later, run a newer ClaudeLight.exe the same way; settings and pets are kept.
 
 Requires Windows 10 or 11 and the Claude desktop app; tested on Windows 10 22H2 with Claude desktop 6.28899.
 
