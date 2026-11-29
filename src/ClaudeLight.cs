@@ -40,6 +40,7 @@ namespace ClaudeLight
     {
         public const string Version = "1.1";
         public const string QuitEventName = "Local\\ClaudeLightQuit";
+        public const string HelloEventName = "Local\\ClaudeLightHello";
         public const string MutexName = "Local\\ClaudeLightDesktopTray";
 
         [STAThread]
@@ -63,11 +64,19 @@ namespace ClaudeLight
                 return;
             }
 
+            // The installer starts the installed copy with /installed, /updated or /reinstalled so it can say so.
+            string welcome = (cmd == "installed" || cmd == "updated" || cmd == "reinstalled") ? cmd : "";
             bool created;
             using (Mutex m = new Mutex(true, MutexName, out created))
             {
-                if (!created) return;
-                Application.Run(new LightContext());
+                if (!created)
+                {
+                    // Already running (e.g. opened again from the Start menu): ask that copy to say where it is.
+                    EventWaitHandle hello;
+                    if (EventWaitHandle.TryOpenExisting(HelloEventName, out hello)) { hello.Set(); hello.Dispose(); }
+                    return;
+                }
+                Application.Run(new LightContext(welcome));
             }
         }
     }
@@ -215,33 +224,119 @@ namespace ClaudeLight
             catch { return false; }
         }
 
+        // Fresh install, update, reinstall of the same version, or replacing a newer version: each gets its own wording.
         public static void OfferInstall(bool quiet)
         {
-            bool update = File.Exists(ExePath);
-            if (!quiet)
+            string installed = null;
+            try { if (File.Exists(ExePath)) installed = FileVersionInfo.GetVersionInfo(ExePath).ProductVersion; } catch { }
+            string kind, msg;
+            if (installed == null)
             {
-                string msg = update
-                    ? "Update Claude Light to version " + Program.Version + "?\n\nYour settings and pets are kept."
-                    : "Install Claude Light " + Program.Version + "?\n\n" +
+                kind = "installed";
+                msg = "Install Claude Light " + Program.Version + "?\n\n" +
                       "It puts a little pet by your clock for each Claude session:\n" +
                       "yellow = working, red = needs you, green = done, black = Claude closed.\n\n" +
                       "It installs for your Windows user only (no admin needed) and starts with Windows.\n" +
                       "You can remove it any time from Settings > Apps, or from its right-click menu.\n\n" +
                       "Claude Light is an independent project; it is not made, endorsed or supported by Anthropic.";
-                if (MessageBox.Show(msg, "Claude Light", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             }
+            else if (installed == Program.Version)
+            {
+                kind = "reinstalled";
+                msg = "Claude Light " + Program.Version + " is already installed.\n\nReinstall it? Your settings and pets are kept.";
+            }
+            else if (CompareVersions(installed, Program.Version) > 0)
+            {
+                kind = "updated";
+                msg = "A newer Claude Light (" + installed + ") is already installed.\n\n" +
+                      "Replace it with version " + Program.Version + "? Your settings and pets are kept.";
+            }
+            else
+            {
+                kind = "updated";
+                msg = "Update Claude Light from " + installed + " to " + Program.Version + "?\n\n" +
+                      "Your settings and pets are kept, and it restarts on its own.";
+            }
+            if (!quiet && MessageBox.Show(msg, "Claude Light", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            Form progress = quiet ? null : ShowProgress(kind == "installed" ? "Installing Claude Light..." : "Updating Claude Light...");
             try
             {
                 QuitRunning();
                 Directory.CreateDirectory(Dir);
                 CopyWithRetry(Application.ExecutablePath, ExePath);
-                Register();
-                Process.Start(ExePath);
             }
             catch (Exception ex)
             {
+                if (progress != null) progress.Close();
                 if (!quiet) MessageBox.Show("Claude Light couldn't be installed:\n\n" + ex.Message, "Claude Light", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
             }
+            List<string> late = Register();
+            try { Process.Start(ExePath, "/" + kind); } catch { }
+            if (progress != null) progress.Close();
+            if (late.Count > 0 && !quiet)
+                MessageBox.Show("Claude Light is installed and running, but these steps didn't finish in time:\n\n- " +
+                    string.Join("\n- ", late.ToArray()) + "\n\n" +
+                    "Security software sometimes holds up new programs while it checks them. Windows may still finish them " +
+                    "on its own; if not, reinstall later, or turn on Start with Windows from Claude Light's right-click menu.",
+                    "Claude Light", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // Runs a step on its own thread and gives up waiting after a while, so the installer never hangs
+        // (security software can hold a new program's registry writes while it checks it).
+        public static bool InTime(int ms, ThreadStart step)
+        {
+            Exception error = null;
+            Thread t = new Thread(delegate () { try { step(); } catch (Exception ex) { error = ex; } });
+            t.IsBackground = true;
+            t.SetApartmentState(ApartmentState.STA);   // the Start menu shortcut uses a COM object
+            t.Start();
+            DateTime until = DateTime.Now.AddMilliseconds(ms);
+            bool done;
+            while (!(done = t.Join(100)) && DateTime.Now < until) Application.DoEvents();   // keeps the progress window painted
+            if (!done) Log.Write("install: a step took longer than " + (ms / 1000) + " s");
+            else if (error != null) Log.Write("install: " + error.GetType().Name + ": " + error.Message);
+            return done && error == null;
+        }
+
+        static int CompareVersions(string a, string b)
+        {
+            Version va, vb;
+            if (Version.TryParse(a.Contains(".") ? a : a + ".0", out va) && Version.TryParse(b.Contains(".") ? b : b + ".0", out vb)) return va.CompareTo(vb);
+            return string.CompareOrdinal(a, b);
+        }
+
+        // A small "Installing..." window, so a slow install (security software checking the new exe) doesn't look stuck.
+        static Form ShowProgress(string text)
+        {
+            try
+            {
+                Form f = new Form();
+                f.Text = "Claude Light";
+                f.FormBorderStyle = FormBorderStyle.FixedDialog;
+                f.ControlBox = false;
+                f.StartPosition = FormStartPosition.CenterScreen;
+                f.ShowInTaskbar = true;
+                f.TopMost = true;   // stays in front for the few seconds it's up
+                f.Font = SystemFonts.MessageBoxFont;
+                try { f.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+                // Size the window from the text itself, so it fits at any display scaling.
+                string body = text + "\n\nThis can take a few seconds while Windows checks it.";
+                int pad;
+                using (Graphics g = f.CreateGraphics()) pad = (int)(18 * g.DpiX / 96f);
+                Size textSize = TextRenderer.MeasureText(body, f.Font, new Size(pad * 22, 0), TextFormatFlags.WordBreak);
+                Label l = new Label();
+                l.Text = body;
+                l.AutoSize = false;
+                l.Location = new Point(pad, pad);
+                l.Size = new Size(textSize.Width + pad, textSize.Height + pad / 2);
+                f.Controls.Add(l);
+                f.ClientSize = new Size(l.Width + pad * 2, l.Height + pad * 2);
+                f.Show();
+                Application.DoEvents();
+                return f;
+            }
+            catch { return null; }
         }
 
         static void CopyWithRetry(string from, string to)
@@ -253,10 +348,22 @@ namespace ClaudeLight
             }
         }
 
-        static void Register()
+        // Returns the steps that didn't finish in time. Startup goes last: it's the step security software watches.
+        static List<string> Register()
         {
-            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
-                k.SetValue(RunName, "\"" + ExePath + "\"");
+            List<string> late = new List<string>();
+            if (!InTime(8000, WriteUninstallEntry)) late.Add("the entry in Settings > Apps");
+            if (!InTime(8000, MakeShortcut)) late.Add("the Start menu shortcut");
+            if (!InTime(15000, delegate ()
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
+                    k.SetValue(RunName, "\"" + ExePath + "\"");
+            })) late.Add("starting with Windows");
+            return late;
+        }
+
+        static void WriteUninstallEntry()
+        {
             using (RegistryKey k = Registry.CurrentUser.CreateSubKey(UninstallKey))
             {
                 k.SetValue("DisplayName", "Claude Light");
@@ -271,7 +378,6 @@ namespace ClaudeLight
                 k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
                 k.SetValue("EstimatedSize", (int)Math.Max(1, new FileInfo(ExePath).Length / 1024), RegistryValueKind.DWord);
             }
-            MakeShortcut();
         }
 
         static void MakeShortcut()
@@ -306,6 +412,7 @@ namespace ClaudeLight
                 foreach (Process p in Process.GetProcessesByName("ClaudeLight")) { if (p.Id != me) any = true; p.Dispose(); }
                 if (!any) return;
                 Thread.Sleep(200);
+                Application.DoEvents();
             }
             foreach (Process p in Process.GetProcessesByName("ClaudeLight"))
             {
@@ -316,25 +423,38 @@ namespace ClaudeLight
 
         public static void Uninstall(bool quiet)
         {
-            if (!quiet && MessageBox.Show("Remove Claude Light from this PC?\n\nIts settings are removed too.", "Claude Light",
+            bool registered = false;
+            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(UninstallKey)) registered = k != null; } catch { }
+            if (!File.Exists(ExePath) && !registered)
+            {
+                if (!quiet) MessageBox.Show("Claude Light isn't installed on this PC.", "Claude Light", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!quiet && MessageBox.Show("Uninstall Claude Light?\n\n" +
+                    "This removes the app, its pets, its startup entry, its Start menu shortcut and its settings.\n" +
+                    "Your Claude sessions aren't affected.", "Claude Light",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             QuitRunning();
-            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, true)) { if (k != null) k.DeleteValue(RunName, false); } } catch { }
-            try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
+            InTime(8000, delegate () { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, true)) { if (k != null) k.DeleteValue(RunName, false); } });
+            InTime(8000, delegate () { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); });
             try { if (File.Exists(ShortcutPath)) File.Delete(ShortcutPath); } catch { }
             try { if (Directory.Exists(Settings.Dir)) Directory.Delete(Settings.Dir, true); } catch { }
-            // The running exe can't delete itself: a hidden cmd removes the folder a moment after this exits.
+            if (!quiet) MessageBox.Show("Claude Light has been uninstalled.", "Claude Light", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            // The running exe can't delete itself: a hidden cmd removes the folder a moment after this exits
+            // (started after the message above, so the exe isn't still open when it runs).
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo("cmd.exe",
-                    "/c ping 127.0.0.1 -n 3 > nul & rmdir /s /q \"" + Dir + "\"");
-                psi.CreateNoWindow = true;
-                psi.UseShellExecute = false;
-                psi.WorkingDirectory = Path.GetTempPath();
-                Process.Start(psi);
+                if (Directory.Exists(Dir))
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo("cmd.exe",
+                        "/c ping 127.0.0.1 -n 3 > nul & rmdir /s /q \"" + Dir + "\"");
+                    psi.CreateNoWindow = true;
+                    psi.UseShellExecute = false;
+                    psi.WorkingDirectory = Path.GetTempPath();
+                    Process.Start(psi);
+                }
             }
             catch { }
-            if (!quiet) MessageBox.Show("Claude Light has been removed.", "Claude Light", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         // Windows 10 hides new tray icons behind the ^ arrow. This turns on "Always show all icons"
@@ -412,7 +532,7 @@ namespace ClaudeLight
     class Settings
     {
         public bool Popups = true;
-        public bool Sounds = false;   // off by default (1.1)
+        public bool Sounds = true;    // the soft chimes; pop-ups themselves are always silent
         public bool OnlyWhenUnfocused = true;
         public int MinSecondsForDonePopup = 3;
         public int ScanIntervalMs = 1000;
@@ -429,7 +549,7 @@ namespace ClaudeLight
         public bool SessionPets = true;   // one extra pet per busy / waiting / finished session
         public bool MainPet = false;      // the overall pet; shown anyway while there are no session pets
 
-        const int CurrentVersion = 4;   // 4 = 1.1: sounds became off by default
+        const int CurrentVersion = 4;
         int version = 0;
 
         public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeLight"); } }
@@ -487,12 +607,7 @@ namespace ClaudeLight
                     if (lists.TryGetValue("nr", out l)) s.NeedsRows = l;
                     if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
                 }
-                else
-                {
-                    // Settings from 1.0 had sounds on by default; 1.1 turns them off once (you can turn them back on).
-                    if (s.version < 4) s.Sounds = false;
-                    s.version = CurrentVersion; s.Save();
-                }
+                else { s.version = CurrentVersion; s.Save(); }
             }
             catch { }
             return s;
@@ -906,7 +1021,7 @@ namespace ClaudeLight
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         const string RunName = "ClaudeLight";
 
-        public LightContext()
+        public LightContext(string welcome)
         {
             bool firstRun = !File.Exists(Settings.FilePath);
             settings = Settings.Load();
@@ -939,14 +1054,17 @@ namespace ClaudeLight
             tray.Visible = true;
             LoadPets();
             ListenForQuit();
+            ListenForHello();
 
-            if (firstRun)
-            {
-                StartsWithWindows = true;
-                Balloon.Show(tray, "Claude Light is running",
-                    "Each Claude session you use gets its own pet here. Yellow = working, red = needs you, green = done. Hover for the name, click to open it, right-click for options.",
-                    false);
-            }
+            // The installer normally adds the startup entry; a first run without one (e.g. /portable) adds it here.
+            if (firstRun && !StartsWithWindows && Installer.IsInstalledCopy()) StartsWithWindows = true;
+            if (welcome == "updated")
+                ShowWelcome("Claude Light updated to " + Program.Version, "Your pets and settings were kept.");
+            else if (welcome == "reinstalled")
+                ShowWelcome("Claude Light " + Program.Version + " reinstalled", "Your pets and settings were kept.");
+            else if (firstRun || welcome == "installed")
+                ShowWelcome("Claude Light is running",
+                    "Each Claude session you use gets its own pet here. Yellow = working, red = needs you, green = done. Hover for the name, click to open it, right-click for options.");
 
             timer = new System.Windows.Forms.Timer();
             timer.Interval = settings.ScanIntervalMs;
@@ -1194,7 +1312,7 @@ namespace ClaudeLight
         {
             bool anyPet = false;
             foreach (SessionPet p in pets) if (p.Active && p.Icon.Visible) anyPet = true;
-            bool show = settings.MainPet || !settings.SessionPets || !anyPet;
+            bool show = settings.MainPet || !settings.SessionPets || !anyPet || DateTime.Now < keepMainUntil;
             if (tray.Visible != show) tray.Visible = show;
         }
 
@@ -1362,15 +1480,23 @@ namespace ClaudeLight
             }
             set
             {
-                try
+                // On a background thread: security software can hold this write for a while, and the pets
+                // and menu must keep working meanwhile.
+                bool on = value;
+                string exe = Application.ExecutablePath;
+                ThreadPool.QueueUserWorkItem(delegate
                 {
-                    using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
+                    try
                     {
-                        if (value) k.SetValue(RunName, "\"" + Application.ExecutablePath + "\"");
-                        else k.DeleteValue(RunName, false);
+                        using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
+                        {
+                            if (on) k.SetValue(RunName, "\"" + exe + "\"");
+                            else k.DeleteValue(RunName, false);
+                        }
+                        Log.Write("startup: " + (on ? "on" : "off"));
                     }
-                }
-                catch { }
+                    catch (Exception ex) { Log.Write("startup: couldn't change it: " + ex.Message); }
+                });
             }
         }
 
@@ -1487,6 +1613,7 @@ namespace ClaudeLight
         void ListenForQuit()
         {
             EventWaitHandle q = new EventWaitHandle(false, EventResetMode.AutoReset, Program.QuitEventName);
+            q.Reset();   // a /quit sent while nothing was running must not close this new copy
             Thread t = new Thread(delegate ()
             {
                 q.WaitOne();
@@ -1494,6 +1621,41 @@ namespace ClaudeLight
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        // Another copy was started while this one runs (e.g. from the Start menu): say where the pets are.
+        void ListenForHello()
+        {
+            EventWaitHandle h = new EventWaitHandle(false, EventResetMode.AutoReset, Program.HelloEventName);
+            h.Reset();
+            Thread t = new Thread(delegate ()
+            {
+                while (true)
+                {
+                    h.WaitOne();
+                    try
+                    {
+                        invoker.BeginInvoke((MethodInvoker)delegate
+                        {
+                            ShowWelcome("Claude Light is already running",
+                                "Your pets are by the clock. Hover one for its session, click to open it, right-click for options.");
+                        });
+                    }
+                    catch { }
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // Shows a pop-up from the main pet and keeps that pet visible long enough for the pop-up to be read
+        // (Windows removes a pop-up when its icon is hidden).
+        DateTime keepMainUntil = DateTime.MinValue;
+        void ShowWelcome(string title, string text)
+        {
+            keepMainUntil = DateTime.Now.AddSeconds(12);
+            tray.Visible = true;
+            Balloon.Show(tray, title, text, false);
         }
 
         void SaveSettings() { settings.Save(); settingsStamp = SettingsStamp(); }

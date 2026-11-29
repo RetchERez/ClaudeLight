@@ -15,7 +15,7 @@ A little pixel pet by your clock for every Claude session you're working in. Eac
 
 - Hover a pet to see which session it is and what it's doing
 - Click a pet to jump straight to that session in Claude
-- Get a quiet pop-up when a session finishes or needs you (only while Claude isn't the window you're in, so it doesn't nag); a soft chime can be turned on too
+- Get a pop-up and a soft chime when a session finishes or needs you (only while Claude isn't the window you're in, so it doesn't nag)
 - Right-click any pet for options
 
 ![Hovering a pet shows its session and state](assets/hover.png)
@@ -63,7 +63,7 @@ The Claude desktop app has no plugin or status API, so Claude Light reads the Cl
 Right-click any pet:
 
 - **Pop-up alerts**, **Only alert when Claude isn't the active window**
-- **Sounds** (off by default): a soft two-note chime when a session is done and a brighter double chime when one needs you; you can preview both from the menu
+- **Sounds**: a soft two-note chime when a session is done and a brighter double chime when one needs you; preview both or turn them off from the menu
 - **One pet per session**: turn off to get a single pet for everything instead
 - **Show overall pet**: an extra pet that sums up all sessions
 - **Remove finished (green) pets**

@@ -2,10 +2,14 @@
 
 ## 1.1 (2026-11-28)
 
-- Sounds are off by default; updating from 1.0 turns them off once, and you can turn them back on under Sounds in the menu
 - New sounds: a soft two-note chime for "done" and a brighter double chime for "needs you", instead of the stock Windows dings
 - Pop-ups no longer play Windows' notification sound, so there's never a double sound
-- Sounds menu with previews of both chimes
+- Sounds menu with previews of both chimes and an on/off switch (on by default)
+- Clearer install: it says whether it's installing, updating (from which version) or reinstalling, shows a small progress window, and confirms with a pop-up once it's running
+- Install never hangs when security software is slow to approve a new program; anything that didn't finish in time is reported instead
+- Opening Claude Light again while it's running (for example from the Start menu) now shows where it is instead of doing nothing
+- Clearer uninstall: it says exactly what's removed, says so when Claude Light isn't installed, and removes the program folder reliably
+- Fixed: after a clean update, a new copy could sometimes close itself right after starting
 
 ## 1.0 (2026-11-28)
 
