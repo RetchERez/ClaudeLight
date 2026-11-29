@@ -23,7 +23,7 @@ function Get-Png($bmp) {
 }
 
 # ICO: header, one 16-byte entry per size, then the PNG data.
-$sizes = 16, 24, 32, 48, 64, 128, 256
+$sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
 $images = @()
 foreach ($s in $sizes) { $images += , (Get-Png ($pet.Invoke($null, @($yellow, $black, $black, $s)))) }
 $out = New-Object IO.MemoryStream

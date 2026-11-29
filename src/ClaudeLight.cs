@@ -47,6 +47,9 @@ namespace ClaudeLight
         {
             string cmd = args.Length > 0 ? args[0].TrimStart('/', '-').ToLowerInvariant() : "";
             bool quiet = Array.Exists(args, delegate (string a) { return a.TrimStart('/', '-').ToLowerInvariant() == "quiet"; });
+            // Tell Windows we handle display scaling. Without this, at 125% / 150% Windows asks for a 16 px
+            // icon and stretches it, which blurs the pixel pets; with it, we draw at the tray's real size.
+            try { Native.SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
@@ -295,6 +298,7 @@ namespace ClaudeLight
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
         [DllImport("oleacc.dll")] public static extern int AccessibleObjectFromWindow(IntPtr hWnd, uint id, ref Guid iid,
@@ -872,8 +876,10 @@ namespace ClaudeLight
         {
             List<string> rows = new List<string>(Pet);
             int gw = rows[0].Length + 2, gh = rows.Count + 2;   // +1 cell of outline on each side
-            int scale = Math.Max(1, size / gw);
-            int ox = (size - gw * scale) / 2, oy = (size - gh * scale) / 2;
+            // Each grid cell covers size/gw pixels, which isn't a whole number at every size (24 px = 1.5).
+            // Cell edges are rounded to whole pixels, so every pixel is solid: crisp at any size.
+            float s = (float)size / gw;
+            float ox = 0f, oy = (size - gh * s) / 2f;
 
             char[,] cell = new char[gw, gh];
             for (int y = 0; y < rows.Count; y++)
@@ -905,7 +911,12 @@ namespace ClaudeLight
                                     if (nx >= 0 && ny >= 0 && nx < gw && ny < gh && (cell[nx, ny] == 'X' || cell[nx, ny] == 'E')) b = ob;
                                 }
                         }
-                        if (b != null) g.FillRectangle(b, ox + x * scale, oy + y * scale, scale, scale);
+                        if (b != null)
+                        {
+                            int x0 = (int)Math.Round(ox + x * s), x1 = (int)Math.Round(ox + (x + 1) * s);
+                            int y0 = (int)Math.Round(oy + y * s), y1 = (int)Math.Round(oy + (y + 1) * s);
+                            g.FillRectangle(b, x0, y0, x1 - x0, y1 - y0);
+                        }
                     }
             }
             return bmp;

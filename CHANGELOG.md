@@ -6,6 +6,7 @@ First release.
 
 - One tray pet per Claude desktop session: yellow while it works, red when it needs you, green when it's done
 - While the Claude app is closed, a single black pet stands in for all of them
+- Pets are drawn pixel-sharp at the tray's real size, at any display scaling
 - Hover a pet for the session's name and state; click it to open that session in Claude
 - Pop-ups and sounds when a session finishes or needs you, naming the session
 - Pets stay until their session leaves Claude's sidebar, and come back after a restart
