@@ -1,6 +1,6 @@
 A little pixel pet by your clock for every Claude desktop session you're working in. Yellow while it works, red when it needs you, green when it's done.
 
-![Claude Light pets](https://raw.githubusercontent.com/OWNER/REPO/v1.0/assets/taskbar.png)
+![Claude Light pets](https://raw.githubusercontent.com/RetchERez/ClaudeLight/v1.0/assets/taskbar.png)
 
 ## Install
 
@@ -18,4 +18,4 @@ It installs for your Windows user only (no admin), starts with Windows, and can 
 - Pop-ups and sounds when a session finishes or needs you, naming the session
 - One-file install with a Start menu entry, start with Windows, and Uninstall in Settings > Apps
 
-Requires Windows 10 or 11 and the Claude desktop app. Unofficial; not made by or affiliated with Anthropic.
+Requires Windows 10 or 11 and the Claude desktop app; tested on Windows 10 22H2 with Claude desktop 6.28899. Unofficial; not made by or affiliated with Anthropic.

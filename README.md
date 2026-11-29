@@ -23,7 +23,7 @@ Made for the **Claude desktop app on Windows** (the Code tab's sessions). Unoffi
 ## Install
 
 1. Download **ClaudeLight.exe** from the [latest release](../../releases/latest)
-2. Double-click it. Windows may say "Windows protected your PC" because the app isn't code-signed; click **More info**, then **Run anyway**
+2. Double-click it; if Windows says "Windows protected your PC" (the app isn't code-signed), click **More info**, then **Run anyway**
 3. Click **Yes** to install
 
 That's it. It installs for your Windows user only (no admin rights needed), starts with Windows, and adds a Start menu entry. Your sessions get pets as soon as they start working.
@@ -31,6 +31,7 @@ That's it. It installs for your Windows user only (no admin rights needed), star
 To update, download the new ClaudeLight.exe and run it the same way; your settings and pets are kept.
 
 **Windows 10:** Windows hides new tray icons behind the ^ arrow. Right-click a pet and pick **Keep all pets on the taskbar...** to turn on Windows' "Always show all icons" option.
+
 **Windows 11:** go to Settings > Personalization > Taskbar > Other system tray icons and turn on Claude Light.
 
 ## Uninstall
@@ -43,12 +44,14 @@ Settings > Apps > **Claude Light** > Uninstall, or right-click a pet > **Uninsta
 - .NET Framework 4.8, which is already part of Windows 10 (version 1903 or newer) and Windows 11
 - The Claude desktop app
 
+Tested on Windows 10 22H2 with Claude desktop 6.28899. Windows 11 should work the same way but hasn't been tested yet; reports are welcome.
+
 ## How it works
 
 The Claude desktop app has no plugin or status API, so Claude Light reads the Claude window the same way a screen reader does, through Windows UI Automation. About once a second it looks at the session list in Claude's sidebar, where each session shows a status such as "Running", "Awaiting input" or "Unread response", and at buttons like Stop, Allow and Skip.
 
 - Everything stays on your PC; it makes no network connections and sends nothing anywhere
-- It only reads names of buttons and sidebar entries; it never reads your messages
+- It only reads the names of buttons and sidebar entries, not your messages; the optional Troubleshooting scan also lists on-screen text that mentions words like Stop or Allow, and saves it only to your Desktop
 - It never clicks anything in Claude, except opening a session when you click its pet
 
 ## Options
@@ -66,7 +69,7 @@ Settings are kept in `%LOCALAPPDATA%\ClaudeLight\settings.ini`. Claude Light rel
 
 ## Troubleshooting
 
-**A pet stays green while the session is clearly working, or never turns red.** A Claude update may have renamed something. Right-click a pet > Troubleshooting > **Scan Claude's buttons**, then make Claude reply (and show an approval prompt if you can) during the 15-second scan. It writes `ClaudeLight-scan.txt` to your Desktop; the button names and sidebar statuses in it go into `WorkingButtons`, `NeedsButtons`, `WorkingRows`, `NeedsRows` and `DoneRows` in settings.ini. Please open an issue with the scan if you find a change.
+**A pet stays green while the session is clearly working, or never turns red.** A Claude update may have renamed something. Right-click a pet > Troubleshooting > **Scan Claude's buttons**, then make Claude reply (and show an approval prompt if you can) during the 15-second scan. It writes `ClaudeLight-scan.txt` to your Desktop; the button names and sidebar statuses in it go into `WorkingButtons`, `NeedsButtons`, `WorkingRows`, `NeedsRows` and `DoneRows` in settings.ini. If you find a change, please open an issue and include the relevant lines from the scan (read it first and leave out anything private, like session names).
 
 **Pets don't update while I'm in Claude's Chat tab.** The per-session pets follow the Code tab's session list; they keep their last color until the list is back in view.
 
