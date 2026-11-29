@@ -18,6 +18,8 @@ A little pixel pet by your clock for every Claude session you're working in. Eac
 - Get a pop-up and a sound when a session finishes or needs you (only while Claude isn't the window you're in, so it doesn't nag)
 - Right-click any pet for options
 
+![Hovering a pet shows its session and state](assets/hover.png)
+
 Made for the **Claude desktop app on Windows** (the Code tab's sessions).
 
 > **Not an official app.** Claude Light is an independent project; it is not made, endorsed or supported by Anthropic. See [Disclaimer](#disclaimer).
