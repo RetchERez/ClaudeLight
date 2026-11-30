@@ -8,7 +8,7 @@ A little pixel pet by your clock for every Claude session you're working in. Eac
 |---|---|
 | Yellow | That session is working |
 | Red | That session needs you: a question or an approval is waiting |
-| Green | That session is done (after 8 seconds of quiet, so short pauses between steps don't count) |
+| Green | That session is done |
 | Black | The Claude desktop app is closed (a single pet stands in for all of them until Claude opens again) |
 
 ![The four colors up close](assets/pets.png)
@@ -80,7 +80,7 @@ Settings are kept in `%LOCALAPPDATA%\ClaudeLight\settings.ini`. Claude Light rel
 
 **Pets don't update while I'm in Claude's Chat tab.** The per-session pets follow the Code tab's session list; they keep their last color until the list is back in view. The right-click menu tells you when it can't see the list and how old the colors are.
 
-**A pet turns green and then yellow again.** A session can stop for a moment between steps while its helpers keep working. Pets wait 8 seconds of quiet before turning green; you can change that with `GreenAfterSeconds` in settings.ini.
+**A pet turns green and then yellow again.** A session can stop for a moment between steps while its helpers keep working, and the pet shows that honestly. If you'd rather it waited, set `GreenAfterSeconds` in settings.ini (for example `8`) and pets turn green only after that many quiet seconds.
 
 **A session's pet disappeared after I renamed the session.** Pets follow sessions by name; the renamed session gets a new pet the next time it runs.
 

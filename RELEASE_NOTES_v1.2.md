@@ -1,11 +1,11 @@
-Steadier pets: no more freezing, and far fewer green flashes while a session is still busy.
+Steadier pets: no more freezing, lower CPU, and new pulse and blink effects.
 
 ![Claude Light pets](https://raw.githubusercontent.com/RetchERez/ClaudeLight/v1.2/assets/taskbar.png)
 
 ## What's fixed in 1.2
 
 - Pets could freeze for hours (out of sync) after Claude restarted or switched how its window exposes itself to accessibility tools; Claude Light now reads the window in both modes and never stops trying
-- Far fewer green flashes while a session is clearly still working; sessions often pause for a few seconds between steps while their helpers keep going, so a pet now waits 8 seconds of quiet before turning green (yellow and red are still instant)
+- Pets turn green as soon as a session is done; a new GreenAfterSeconds setting can make them wait a few quiet seconds first
 - Half-finished reads of Claude's window are ignored instead of turning pets green or removing them
 - The right-click menu says when Claude's session list can't be seen and how old the colors are
 - Much lower CPU use (about 1% of one core), and clicking a pet opens its session right away
