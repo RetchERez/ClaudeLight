@@ -5,7 +5,7 @@ Red stays red until you answer, renamed sessions keep their pet, and more.
 ## What's new in 1.5
 
 - A question that Claude can't continue without stays red until you answer it, even after you've looked at the session
-- Renamed sessions keep their pet, under the new name and in the same spot
+- Renamed sessions keep their pet, under the new name and in the same spot; renaming no longer leaves a second pet for the same session
 - The hover text says for how long, for example "working for 4 min" or "done 12 min ago"
 - Pets keep their place on the taskbar
 - Close this pet: right-click a pet to hide just that one until its session changes state

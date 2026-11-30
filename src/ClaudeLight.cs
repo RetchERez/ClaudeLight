@@ -2112,6 +2112,16 @@ namespace ClaudeLight
                             p.Title = rn.Value; p.Misses = 0; changed = true;
                             if (p.Active) SetPetTip(p);
                         }
+            // Never two pets for one session: Claude's sidebar can show a new name before the log reports the
+            // rename, so a pet under the new name may already exist. Keep the first, drop the rest.
+            HashSet<string> seenTitles = new HashSet<string>();
+            foreach (SessionPet p in pets)
+            {
+                if (!p.Active) continue;
+                if (seenTitles.Add(p.Title)) continue;
+                Log.Write("pet: duplicate \"" + p.Title + "\" removed");
+                p.Active = false; p.State = ""; p.Unseen = false; p.Icon.Visible = false; changed = true;
+            }
             foreach (SessionPet p in pets)
                 if (p.Active && p.State == "off") { p.State = ""; p.Misses = 1; p.Icon.Visible = true; }   // Claude is back
             UpdateMainVisible();
@@ -2229,6 +2239,9 @@ namespace ClaudeLight
                 {
                     string t = raw.Trim();
                     if (t.Length == 0) continue;
+                    bool dup = false;
+                    foreach (SessionPet q in pets) if (q.Title == t) dup = true;
+                    if (dup) continue;
                     SessionPet p = NewPet();
                     p.Active = true; p.Title = t; p.Row = t; p.State = "";
                     SetPetState(p, "off", false);   // hidden until Claude is seen running
