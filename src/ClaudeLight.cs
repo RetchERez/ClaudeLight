@@ -121,6 +121,7 @@ namespace ClaudeLight
             public long Offset;   // how far the background scan has read
             public Dictionary<string, DateTime> Started = new Dictionary<string, DateTime>();
             public HashSet<string> Finished = new HashSet<string>();
+            public Dictionary<string, DateTime> Expires = new Dictionary<string, DateTime>();   // monitors stop on their own
         }
         static readonly Dictionary<string, FileState> files = new Dictionary<string, FileState>(StringComparer.OrdinalIgnoreCase);
         static List<string> recent = new List<string>();
@@ -325,8 +326,16 @@ namespace ClaudeLight
             "\"content\":\"Command (?:running in background with ID: |was moved to the background \\(ID: )([A-Za-z0-9_-]+)");
         static readonly System.Text.RegularExpressions.Regex rxAgent = new System.Text.RegularExpressions.Regex(
             "\"text\":\"Async agent launched successfully\\.(?:[^\"\\\\]|\\\\.)*?agentId: ([A-Za-z0-9_-]+)");
-        static readonly System.Text.RegularExpressions.Regex rxDone = new System.Text.RegularExpressions.Regex(
-            "<task-id>([A-Za-z0-9_-]+)</task-id>|Successfully stopped task: ([A-Za-z0-9_-]+)");
+        static readonly System.Text.RegularExpressions.Regex rxMonitor = new System.Text.RegularExpressions.Regex(
+            "\"content\":\"Monitor started \\(task ([A-Za-z0-9_-]+)(?:, expires in (\\d+)(s|m|h))?");
+        // A notification only means "finished" when it has a <status>: a Monitor sends one without a status for
+        // every event it sees, and keeps running.
+        static readonly System.Text.RegularExpressions.Regex rxNote = new System.Text.RegularExpressions.Regex(
+            "<task-notification>(.*?)(?:</task-notification>|$)");
+        static readonly System.Text.RegularExpressions.Regex rxTaskId = new System.Text.RegularExpressions.Regex(
+            "<task-id>([A-Za-z0-9_-]+)</task-id>");
+        static readonly System.Text.RegularExpressions.Regex rxStopped = new System.Text.RegularExpressions.Regex(
+            "Successfully stopped task: ([A-Za-z0-9_-]+)");
         static readonly System.Text.RegularExpressions.Regex rxTime = new System.Text.RegularExpressions.Regex(
             "\"timestamp\":\"([^\"]+)\"");
 
@@ -350,7 +359,8 @@ namespace ClaudeLight
                     {
                         bool launch = line.IndexOf("in background with ID: ", StringComparison.Ordinal) >= 0
                             || line.IndexOf("moved to the background (ID: ", StringComparison.Ordinal) >= 0
-                            || line.IndexOf("Async agent launched successfully", StringComparison.Ordinal) >= 0;
+                            || line.IndexOf("Async agent launched successfully", StringComparison.Ordinal) >= 0
+                            || line.IndexOf("Monitor started (task ", StringComparison.Ordinal) >= 0;
                         bool done = line.IndexOf("<task-id>", StringComparison.Ordinal) >= 0 || line.IndexOf("stopped task: ", StringComparison.Ordinal) >= 0;
                         if (!launch && !done) continue;
                         DateTime when = DateTime.UtcNow;
@@ -361,10 +371,25 @@ namespace ClaudeLight
                         {
                             foreach (System.Text.RegularExpressions.Match m in rxCommand.Matches(line)) fs.Started[m.Groups[1].Value] = when;
                             foreach (System.Text.RegularExpressions.Match m in rxAgent.Matches(line)) fs.Started[m.Groups[1].Value] = when;
+                            foreach (System.Text.RegularExpressions.Match m in rxMonitor.Matches(line))
+                            {
+                                fs.Started[m.Groups[1].Value] = when;
+                                if (m.Groups[2].Success)
+                                {
+                                    double n = double.Parse(m.Groups[2].Value);
+                                    string u = m.Groups[3].Value;
+                                    fs.Expires[m.Groups[1].Value] = when.AddSeconds(u == "h" ? n * 3600 : u == "m" ? n * 60 : n);
+                                }
+                            }
                         }
                         if (done)
-                            foreach (System.Text.RegularExpressions.Match m in rxDone.Matches(line))
-                                fs.Finished.Add(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
+                        {
+                            foreach (System.Text.RegularExpressions.Match note in rxNote.Matches(line))
+                                if (note.Groups[1].Value.IndexOf("<status>", StringComparison.Ordinal) >= 0)
+                                    foreach (System.Text.RegularExpressions.Match m in rxTaskId.Matches(note.Groups[1].Value))
+                                        fs.Finished.Add(m.Groups[1].Value);
+                            foreach (System.Text.RegularExpressions.Match m in rxStopped.Matches(line)) fs.Finished.Add(m.Groups[1].Value);
+                        }
                     }
                 }
             }
@@ -376,7 +401,11 @@ namespace ClaudeLight
         {
             int n = 0;
             foreach (KeyValuePair<string, DateTime> kv in fs.Started)
+            {
+                DateTime until;
+                if (fs.Expires.TryGetValue(kv.Key, out until) && DateTime.UtcNow > until) continue;   // the watch ran out
                 if (!fs.Finished.Contains(kv.Key) && (DateTime.UtcNow - kv.Value).TotalHours < 6) n++;
+            }
             return n;
         }
 

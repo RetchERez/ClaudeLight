@@ -4,6 +4,7 @@
 
 - New option, off by default: Sort pets by color, so they always line up red, yellow, green from left to right and finished sessions move to the right; the pets keep their spots on the taskbar and swap sessions, so nothing jumps around
 - Fixed: renaming a session could leave a second pet for it
+- Fixed: a session watching something with a Monitor (for example a log) turned green while the watch was still running; it now stays yellow until the watch ends or runs out
 
 ## 1.5 (2026-11-30)
 
