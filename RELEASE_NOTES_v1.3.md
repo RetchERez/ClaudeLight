@@ -10,6 +10,10 @@ Pets keep up even while Claude is minimized.
 - New menu switch, on by default: Update while Claude is minimized; it reads only each log entry's type and time and the session's name, never what was said, and stores nothing
 - Blink when done stops as soon as you look at that session in Claude
 
+## Privacy
+
+Claude Light collects no data: no telemetry, analytics, crash reports or accounts, and it makes no network connections at all. Everything it reads stays on your PC and is used only to color the pets. See [Privacy](https://github.com/RetchERez/ClaudeLight#privacy) in the README.
+
 ## Install or update
 
 1. Download **ClaudeLight.exe** below

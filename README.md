@@ -62,6 +62,15 @@ The Claude desktop app has no plugin or status API, so Claude Light uses two sou
 - You can turn the session logs off (right-click > **Update while Claude is minimized**); pets then follow Claude's window only
 - It never clicks anything in Claude, except opening a session when you click its pet
 
+## Privacy
+
+Claude Light does not collect any data about you or how you use it.
+
+- No telemetry, analytics, crash reports, accounts or ads
+- No network connections of any kind; it never sends anything anywhere, and the developer receives nothing
+- What it reads (session names and statuses, see How it works) is used only to color the pets and is never saved, except as noted below
+- It keeps three small files on your PC, in `%LOCALAPPDATA%\ClaudeLight`: your settings, the list of session names that have pets, and a short log of pet color changes and clicks (with session names) for troubleshooting; they never leave your PC, and uninstalling deletes them
+
 ## Options
 
 Right-click any pet:
