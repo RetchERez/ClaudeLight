@@ -8,6 +8,7 @@ Red stays red until you answer, renamed sessions keep their pet, and more.
 - Renamed sessions keep their pet, under the new name and in the same spot
 - The hover text says for how long, for example "working for 4 min" or "done 12 min ago"
 - Pets keep their place on the taskbar
+- Close this pet: right-click a pet to hide just that one until its session changes state
 - New option, off by default: repeat the "done" chime every 10 seconds until you look at the finished session
 
 ## Privacy

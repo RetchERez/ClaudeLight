@@ -2076,6 +2076,8 @@ namespace ClaudeLight
             public DateTime Since = DateTime.Now;   // when its color last changed (for "for 4 min" / "12 min ago")
         }
         List<SessionPet> pets = new List<SessionPet>();
+        SessionPet menuPet;                                                       // the pet whose menu is opening
+        Dictionary<string, string> closedPets = new Dictionary<string, string>();  // title -> its state when you closed it
         IntPtr claudeHwnd = IntPtr.Zero;
 
         // Going from working / needs-you to done / idle waits for GreenAfterSeconds of quiet: sessions often pause
@@ -2159,6 +2161,13 @@ namespace ClaudeLight
             }
             foreach (SessionInfo si in now.Values)
             {
+                // A pet you closed stays closed until its session changes state (e.g. starts working again).
+                string closedAt;
+                if (closedPets.TryGetValue(si.Title, out closedAt))
+                {
+                    if (closedAt == si.State) continue;
+                    closedPets.Remove(si.Title);
+                }
                 // Same session back again: reuse the slot it had, so its pet sits in the same spot on the taskbar.
                 SessionPet p = null;
                 foreach (SessionPet q in pets) if (!q.Active && q.Title == si.Title) { p = q; break; }
@@ -2257,6 +2266,7 @@ namespace ClaudeLight
             SessionPet p = new SessionPet();
             p.Icon = new NotifyIcon();
             p.Icon.ContextMenuStrip = tray.ContextMenuStrip;
+            p.Icon.MouseDown += delegate (object o, MouseEventArgs e) { if (e.Button == MouseButtons.Right) menuPet = p; };
             p.Icon.MouseClick += delegate (object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenPet(p); };
             p.Icon.BalloonTipClicked += delegate { OpenPet(p); };
             pets.Add(p);
@@ -2447,6 +2457,23 @@ namespace ClaudeLight
                 ToolStripMenuItem err = new ToolStripMenuItem("Last scan error: " + (lastError.Length > 60 ? lastError.Substring(0, 60) + "..." : lastError));
                 err.Enabled = false;
                 m.Items.Add(err);
+            }
+            // Opened from a session's pet: offer to close just that pet.
+            SessionPet target = menuPet;
+            menuPet = null;
+            if (target != null && target.Active)
+            {
+                string name = ShortTitle(target.Title);
+                if (name.Length > 40) name = name.Substring(0, 37) + "...";
+                ToolStripMenuItem closeOne = new ToolStripMenuItem("Close this pet (" + name + ")");
+                closeOne.Click += delegate
+                {
+                    closedPets[target.Title] = target.State;   // back when the session's state changes
+                    Log.Write("pet: \"" + target.Title + "\" closed");
+                    target.Active = false; target.State = ""; target.Unseen = false; target.Icon.Visible = false;
+                    SavePets();
+                };
+                m.Items.Add(closeOne);
             }
             ToolStripMenuItem exit = new ToolStripMenuItem("Exit Claude Light");
             exit.Click += delegate { Quit(); };

@@ -6,6 +6,7 @@
 - Renamed sessions keep their pet, under the new name and in the same spot
 - The hover text says for how long: "working for 4 min", "done 12 min ago"
 - Pets keep their place on the taskbar: a session that comes back reuses the spot it had
+- Close this pet: right-click a pet to hide just that one until its session changes state
 - New option, off by default: repeat the "done" chime every 10 seconds until you look at the finished session (Sounds menu)
 
 ## 1.4 (2026-11-30)
