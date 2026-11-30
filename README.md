@@ -81,6 +81,7 @@ Right-click any pet:
 - **Sounds**: a soft two-note chime when a session is done and a brighter double chime when one needs you; preview both or turn them off from the menu; you can also have the done chime repeat every 10 seconds until you look at the session (off by default)
 - **Pulse while working** (on by default): pets slowly fade bright to dark and back while anything in their session is running (the reply, or agents and background jobs)
 - **Blink when done** (on by default): after a session finishes, its green pet turns white for a moment every few seconds until you look at that session in Claude (or click the pet), like an unread message
+- **Sort pets by color** (off by default): pets line up red, yellow, green from left to right, so finished sessions move to the right; the pets keep their spots on the taskbar and swap sessions instead of jumping around
 - **Update while Claude is minimized** (on by default): also reads Claude Code's session logs, so pets change on time even while Claude is minimized (see How it works)
 - **Show overall pet**: an extra pet that sums up all sessions
 - **Close this pet** (in a pet's own menu): hides just that pet until its session changes state, for example starts working again

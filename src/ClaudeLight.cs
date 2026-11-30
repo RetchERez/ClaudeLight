@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Light")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
-[assembly: AssemblyInformationalVersion("1.5")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
+[assembly: AssemblyInformationalVersion("1.6")]
 
 namespace ClaudeLight
 {
     static class Program
     {
-        public const string Version = "1.5";
+        public const string Version = "1.6";
         public const string QuitEventName = "Local\\ClaudeLightQuit";
         public const string HelloEventName = "Local\\ClaudeLightHello";
         public const string MutexName = "Local\\ClaudeLightDesktopTray";
@@ -841,6 +841,8 @@ namespace ClaudeLight
         [DllImport("oleacc.dll")] public static extern int AccessibleChildren([MarshalAs(UnmanagedType.Interface)] object acc, int start, int count,
             [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.Struct, SizeParamIndex = 2)] object[] kids, out int got);
         [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] public struct NOTIFYICONIDENTIFIER { public uint cbSize; public IntPtr hWnd; public uint uID; public Guid guidItem; }
+        [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT r);
     }
 
     class Settings
@@ -870,6 +872,7 @@ namespace ClaudeLight
         public bool PulseWorking = true;  // yellow pets fade bright to dark and back while their session works
         public bool BlinkDone = true;     // green "done, unread" pets turn white for a moment every few seconds
         public bool ReadSessionLogs = true; // also read Claude Code's session log files, which keep updating while Claude is minimized
+        public bool SortPets = false;        // keep pets in color order: red, yellow, green (left to right)
         public bool RepeatDoneSound = false; // repeat the "done" chime every 10 s until you look at the finished session
 
         const int CurrentVersion = 7;   // 5 = scans every 2 s (was 1 s); 7 = green right away (early 1.2 builds waited 20 / 8 s)
@@ -914,6 +917,7 @@ namespace ClaudeLight
                         case "blinkdone": s.BlinkDone = on; break;
                         case "readsessionlogs": s.ReadSessionLogs = on; break;
                         case "repeatdonesound": s.RepeatDoneSound = on; break;
+                    case "sortpets": s.SortPets = on; break;
                         case "donerows": lists["dr"] = SplitList(v); break;
                         case "onlywhenunfocused": s.OnlyWhenUnfocused = on; break;
                         case "minsecondsfordonepopup": if (int.TryParse(v, out n)) s.MinSecondsForDonePopup = n; break;
@@ -938,7 +942,7 @@ namespace ClaudeLight
                     if (lists.TryGetValue("nr", out l)) s.NeedsRows = l;
                     if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
                     // Write back any options this file doesn't list yet, so every option can be seen and edited.
-                    foreach (string key in new string[] { "pulseworking", "blinkdone", "readsessionlogs", "repeatdonesound", "greenafterseconds", "fullwalkseconds", "mainpet" })
+                    foreach (string key in new string[] { "pulseworking", "blinkdone", "readsessionlogs", "repeatdonesound", "sortpets", "greenafterseconds", "fullwalkseconds", "mainpet" })
                         if (!seen.Contains(key)) { s.Save(); break; }
                 }
                 else
@@ -981,6 +985,7 @@ namespace ClaudeLight
                 sb.AppendLine("BlinkDone=" + (BlinkDone ? "1" : "0"));
                 sb.AppendLine("ReadSessionLogs=" + (ReadSessionLogs ? "1" : "0"));
                 sb.AppendLine("RepeatDoneSound=" + (RepeatDoneSound ? "1" : "0"));
+                sb.AppendLine("SortPets=" + (SortPets ? "1" : "0"));
                 sb.AppendLine("OnlyWhenUnfocused=" + (OnlyWhenUnfocused ? "1" : "0"));
                 sb.AppendLine("MinSecondsForDonePopup=" + MinSecondsForDonePopup);
                 sb.AppendLine("ScanIntervalMs=" + ScanIntervalMs);
@@ -1881,6 +1886,7 @@ namespace ClaudeLight
             if (clockTick % 100 == 0 && settings.Sounds && settings.RepeatDoneSound)
                 foreach (SessionPet p in pets)
                     if (p.Active && p.Unseen && p.Background == 0 && (p.State == "done" || p.State == "idle")) { Chimes.PlayDone(); break; }
+            if (clockTick % 10 == 0 && settings.SortPets) SortPetsByColor();
             bool on = settings.PulseWorking || settings.BlinkDone;
             if (!on && !animShown) return;   // nothing animating and nothing to put back
             animShown = on;
@@ -2279,11 +2285,75 @@ namespace ClaudeLight
             SessionPet p = new SessionPet();
             p.Icon = new NotifyIcon();
             p.Icon.ContextMenuStrip = tray.ContextMenuStrip;
-            p.Icon.MouseDown += delegate (object o, MouseEventArgs e) { if (e.Button == MouseButtons.Right) menuPet = p; };
-            p.Icon.MouseClick += delegate (object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenPet(p); };
-            p.Icon.BalloonTipClicked += delegate { OpenPet(p); };
+            // Sorting swaps icons between pets, so each handler looks up the pet its icon belongs to right now.
+            p.Icon.MouseDown += delegate (object o, MouseEventArgs e) { if (e.Button == MouseButtons.Right) menuPet = PetOf(o); };
+            p.Icon.MouseClick += delegate (object o, MouseEventArgs e) { SessionPet q = PetOf(o); if (e.Button == MouseButtons.Left && q != null) OpenPet(q); };
+            p.Icon.BalloonTipClicked += delegate (object o, EventArgs e) { SessionPet q = PetOf(o); if (q != null) OpenPet(q); };
             pets.Add(p);
             return p;
+        }
+
+        SessionPet PetOf(object icon)
+        {
+            foreach (SessionPet q in pets) if (ReferenceEquals(q.Icon, icon)) return q;
+            return null;
+        }
+
+        static int ColorRank(string st) { return st == "needs" ? 0 : st == "working" ? 1 : 2; }
+
+        // Where Windows shows this icon on screen (left edge), or int.MinValue if it can't say.
+        static readonly FieldInfo niWindow = typeof(NotifyIcon).GetField("window", BindingFlags.NonPublic | BindingFlags.Instance);
+        static readonly FieldInfo niId = typeof(NotifyIcon).GetField("id", BindingFlags.NonPublic | BindingFlags.Instance);
+        static int IconLeft(NotifyIcon ni)
+        {
+            try
+            {
+                NativeWindow w = niWindow.GetValue(ni) as NativeWindow;
+                if (w == null || w.Handle == IntPtr.Zero) return int.MinValue;
+                Native.NOTIFYICONIDENTIFIER id = new Native.NOTIFYICONIDENTIFIER();
+                id.cbSize = (uint)Marshal.SizeOf(typeof(Native.NOTIFYICONIDENTIFIER));
+                id.hWnd = w.Handle;
+                id.uID = (uint)(int)niId.GetValue(ni);
+                Native.RECT r;
+                if (Native.Shell_NotifyIconGetRect(ref id, out r) != 0 || r.Right <= r.Left) return int.MinValue;
+                return r.Left;
+            }
+            catch { return int.MinValue; }
+        }
+
+        // Sort by color: red, then yellow, then green, left to right. Windows remembers where each tray icon
+        // sits and won't move it, so the icons stay put and the pets trade icons instead (same color keeps its order).
+        void SortPetsByColor()
+        {
+            List<SessionPet> shown = new List<SessionPet>();
+            foreach (SessionPet p in pets) if (p.Active && p.Icon.Visible && p.State != "" && p.State != "off") shown.Add(p);
+            if (shown.Count < 2) return;
+            Dictionary<NotifyIcon, int> left = new Dictionary<NotifyIcon, int>();
+            foreach (SessionPet p in shown)
+            {
+                int x = IconLeft(p.Icon);
+                if (x == int.MinValue) return;   // can't see where an icon is (e.g. behind the ^ arrow): leave them
+                left[p.Icon] = x;
+            }
+            List<NotifyIcon> slots = new List<NotifyIcon>();
+            foreach (SessionPet p in shown) slots.Add(p.Icon);
+            slots.Sort(delegate (NotifyIcon a, NotifyIcon b) { return left[a].CompareTo(left[b]); });
+            List<SessionPet> want = new List<SessionPet>(shown);
+            want.Sort(delegate (SessionPet a, SessionPet b)
+            {
+                int c = ColorRank(a.State).CompareTo(ColorRank(b.State));
+                return c != 0 ? c : left[a.Icon].CompareTo(left[b.Icon]);
+            });
+            bool same = true;
+            for (int i = 0; i < want.Count; i++) if (!ReferenceEquals(want[i].Icon, slots[i])) same = false;
+            if (same) return;
+            for (int i = 0; i < want.Count; i++)
+            {
+                SessionPet p = want[i];
+                p.Icon = slots[i];
+                p.Icon.Icon = IconFor(p);
+                SetPetTip(p);
+            }
         }
 
         void SetPetState(SessionPet p, string st, bool alertOk)
@@ -2519,6 +2589,7 @@ namespace ClaudeLight
                 delegate { settings.OnlyWhenUnfocused = !settings.OnlyWhenUnfocused; SaveSettings(); }));
             m.Items.Add(Check("Pulse while working", settings.PulseWorking, delegate { settings.PulseWorking = !settings.PulseWorking; SaveSettings(); }));
             m.Items.Add(Check("Blink when done", settings.BlinkDone, delegate { settings.BlinkDone = !settings.BlinkDone; SaveSettings(); }));
+            m.Items.Add(Check("Sort pets by color (red, yellow, green)", settings.SortPets, delegate { settings.SortPets = !settings.SortPets; SaveSettings(); }));
             m.Items.Add(Check("Update while Claude is minimized (reads session logs)", settings.ReadSessionLogs,
                 delegate { settings.ReadSessionLogs = !settings.ReadSessionLogs; SaveSettings(); }));
 

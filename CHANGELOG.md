@@ -1,9 +1,14 @@
 # Changelog
 
+## 1.6 (2026-11-30)
+
+- New option, off by default: Sort pets by color, so they always line up red, yellow, green from left to right and finished sessions move to the right; the pets keep their spots on the taskbar and swap sessions, so nothing jumps around
+- Fixed: renaming a session could leave a second pet for it
+
 ## 1.5 (2026-11-30)
 
 - A question that Claude can't continue without stays red until you answer it, even after you've looked at the session (before, it turned green once Claude stopped showing it as unread)
-- Renamed sessions keep their pet, under the new name and in the same spot; renaming no longer leaves a second pet for the same session
+- Renamed sessions keep their pet, under the new name and in the same spot
 - The hover text says for how long: "working for 4 min", "done 12 min ago"
 - Pets keep their place on the taskbar: a session that comes back reuses the spot it had
 - Close this pet: right-click a pet to hide just that one until its session changes state
