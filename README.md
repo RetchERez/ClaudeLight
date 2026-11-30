@@ -6,10 +6,12 @@ A little pixel pet by your clock for every Claude session you're working in. Eac
 
 | Color | Means |
 |---|---|
-| Yellow | That session is working |
+| Yellow | That session is replying, or agents and background jobs it started are still running |
 | Red | That session needs you: a question or an approval is waiting |
-| Green | That session is done |
+| Green | That session is absolutely done: the reply and everything it started have finished |
 | Black | The Claude desktop app is closed (a single pet stands in for all of them until Claude opens again) |
+
+**Pulsing means something is still running:** the reply itself, or agents and background jobs the session started. A pulsing red pet is waiting for you while its agents keep going; solid red means nothing is running. Green never pulses: it only appears once everything has finished.
 
 ![The four colors up close](assets/pets.png)
 
@@ -77,14 +79,14 @@ Right-click any pet:
 
 - **Pop-up alerts**, **Only alert when Claude isn't the active window**
 - **Sounds**: a soft two-note chime when a session is done and a brighter double chime when one needs you; preview both or turn them off from the menu
-- **Pulse while working** (on by default): yellow pets slowly fade bright to dark and back while their session works
+- **Pulse while working** (on by default): pets slowly fade bright to dark and back while anything in their session is running (the reply, or agents and background jobs)
 - **Blink when done** (on by default): after a session finishes, its green pet turns white for a moment every few seconds until you look at that session in Claude (or click the pet), like an unread message
 - **Update while Claude is minimized** (on by default): also reads Claude Code's session logs, so pets change on time even while Claude is minimized (see How it works)
 - **One pet per session**: turn off to get a single pet for everything instead
 - **Show overall pet**: an extra pet that sums up all sessions
 - **Remove finished (green) pets**
 - **Troubleshooting**: scan Claude's buttons, open the settings file, open the log file (each pet's color changes and clicks)
-- **Start with Windows**, **Uninstall**, **Exit**
+- **Start with Windows**, **Exit Claude Light**, **Uninstall** (Exit and Uninstall sit at the top of the menu, away from the cursor; the bottom item, **Open Claude**, brings Claude to the front)
 
 Settings are kept in `%LOCALAPPDATA%\ClaudeLight\settings.ini`. Claude Light reloads it as soon as you save it.
 

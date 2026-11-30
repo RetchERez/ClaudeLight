@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4 (2026-11-30)
+
+- A session isn't done while agents or background jobs it started are still running; its pet keeps pulsing yellow until they all report back (pulsing red if it's also waiting for you), and green now means absolutely done; the hover text says how many are running
+- Pets show up and update right after Windows or Claude starts, even before Claude's window has been opened; before, Claude Light could sit idle until something (like the Troubleshooting scan) woke Claude's window
+- Exit and Uninstall moved to the top of the menu, away from the cursor, so they can't be clicked by accident; the bottom item is now Open Claude
+
 ## 1.3 (2026-11-29)
 
 - Pets now change on time while Claude is minimized: Claude stops updating its window for accessibility tools when minimized, so Claude Light also reads Claude Code's session log files, which record the moment a reply starts or ends

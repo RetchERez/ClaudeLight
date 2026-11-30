@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Light")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
-[assembly: AssemblyInformationalVersion("1.3")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyInformationalVersion("1.4")]
 
 namespace ClaudeLight
 {
     static class Program
     {
-        public const string Version = "1.3";
+        public const string Version = "1.4";
         public const string QuitEventName = "Local\\ClaudeLightQuit";
         public const string HelloEventName = "Local\\ClaudeLightHello";
         public const string MutexName = "Local\\ClaudeLightDesktopTray";
@@ -112,8 +112,16 @@ namespace ClaudeLight
     // keeps updating while Claude is minimized. Only each entry's type, time and the session's name are looked at.
     static class Transcripts
     {
-        public class Info { public string State; public DateTime WriteUtc; }   // State: working | ended | needs
-        class FileState { public long Len = -1; public DateTime WriteUtc; public string Title, State; }
+        // State: working | ended | needs. Background = agents and background commands the session started that
+        // haven't reported back yet; while there are any, the session isn't really done.
+        public class Info { public string State; public DateTime WriteUtc; public int Background; }
+        class FileState
+        {
+            public long Len = -1; public DateTime WriteUtc; public string Title, State;
+            public long Offset;   // how far the background scan has read
+            public Dictionary<string, DateTime> Started = new Dictionary<string, DateTime>();
+            public HashSet<string> Finished = new HashSet<string>();
+        }
         static readonly Dictionary<string, FileState> files = new Dictionary<string, FileState>(StringComparer.OrdinalIgnoreCase);
         static List<string> recent = new List<string>();
         static DateTime nextListing = DateTime.MinValue;
@@ -146,13 +154,15 @@ namespace ClaudeLight
                     if (!files.TryGetValue(path, out fs)) { fs = new FileState(); files[path] = fs; }
                     if (fi.Length != fs.Len || fi.LastWriteTimeUtc != fs.WriteUtc)
                     {
+                        if (fi.Length < fs.Len) { fs.Offset = 0; fs.Started.Clear(); fs.Finished.Clear(); }   // rewritten
                         fs.Len = fi.Length; fs.WriteUtc = fi.LastWriteTimeUtc;
                         Parse(path, fs);
+                        ScanBackground(path, fs);
                     }
                     if (fs.Title == null || fs.State == null) continue;
                     Info prev;
                     if (result.TryGetValue(fs.Title, out prev) && prev.WriteUtc >= fs.WriteUtc) continue;
-                    Info i = new Info(); i.State = fs.State; i.WriteUtc = fs.WriteUtc;
+                    Info i = new Info(); i.State = fs.State; i.WriteUtc = fs.WriteUtc; i.Background = Pending(fs);
                     result[fs.Title] = i;
                 }
             }
@@ -264,29 +274,104 @@ namespace ClaudeLight
             return found;
         }
 
-        // Applies the logs to the sessions read from Claude's sidebar (title -> state).
-        public static void Merge(Dictionary<string, SessionInfo> sessions, List<string> rowNames)
+        // Background work: Claude Code writes these exact tool results when an agent or command starts in the
+        // background, and a <task-notification> with the same ID when it finishes. Only results that *start* with
+        // the launch text count, so the same words quoted inside a conversation can't fake a launch.
+        static readonly System.Text.RegularExpressions.Regex rxCommand = new System.Text.RegularExpressions.Regex(
+            "\"content\":\"Command (?:running in background with ID: |was moved to the background \\(ID: )([A-Za-z0-9_-]+)");
+        static readonly System.Text.RegularExpressions.Regex rxAgent = new System.Text.RegularExpressions.Regex(
+            "\"text\":\"Async agent launched successfully\\.(?:[^\"\\\\]|\\\\.)*?agentId: ([A-Za-z0-9_-]+)");
+        static readonly System.Text.RegularExpressions.Regex rxDone = new System.Text.RegularExpressions.Regex(
+            "<task-id>([A-Za-z0-9_-]+)</task-id>|Successfully stopped task: ([A-Za-z0-9_-]+)");
+        static readonly System.Text.RegularExpressions.Regex rxTime = new System.Text.RegularExpressions.Regex(
+            "\"timestamp\":\"([^\"]+)\"");
+
+        // Reads only what was added since last time (the whole file the first time).
+        static void ScanBackground(string path, FileState fs)
+        {
+            try
+            {
+                using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (fs.Offset > f.Length) fs.Offset = 0;
+                    f.Seek(fs.Offset, SeekOrigin.Begin);
+                    byte[] buf = new byte[f.Length - fs.Offset];
+                    int got = 0;
+                    while (got < buf.Length) { int n = f.Read(buf, got, buf.Length - got); if (n <= 0) break; got += n; }
+                    int lastNl = Array.LastIndexOf(buf, (byte)'\n', got - 1 < 0 ? 0 : got - 1);
+                    if (got == 0 || lastNl < 0) return;   // no complete line yet
+                    string text = Encoding.UTF8.GetString(buf, 0, lastNl + 1);
+                    fs.Offset += lastNl + 1;
+                    foreach (string line in text.Split('\n'))
+                    {
+                        bool launch = line.IndexOf("in background with ID: ", StringComparison.Ordinal) >= 0
+                            || line.IndexOf("moved to the background (ID: ", StringComparison.Ordinal) >= 0
+                            || line.IndexOf("Async agent launched successfully", StringComparison.Ordinal) >= 0;
+                        bool done = line.IndexOf("<task-id>", StringComparison.Ordinal) >= 0 || line.IndexOf("stopped task: ", StringComparison.Ordinal) >= 0;
+                        if (!launch && !done) continue;
+                        DateTime when = DateTime.UtcNow;
+                        System.Text.RegularExpressions.Match t = rxTime.Match(line);
+                        DateTime parsed;
+                        if (t.Success && DateTime.TryParse(t.Groups[1].Value, null, System.Globalization.DateTimeStyles.AdjustToUniversal, out parsed)) when = parsed;
+                        if (launch)
+                        {
+                            foreach (System.Text.RegularExpressions.Match m in rxCommand.Matches(line)) fs.Started[m.Groups[1].Value] = when;
+                            foreach (System.Text.RegularExpressions.Match m in rxAgent.Matches(line)) fs.Started[m.Groups[1].Value] = when;
+                        }
+                        if (done)
+                            foreach (System.Text.RegularExpressions.Match m in rxDone.Matches(line))
+                                fs.Finished.Add(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        // Started but not finished, ignoring anything started over 6 hours ago (lost when a session was closed).
+        static int Pending(FileState fs)
+        {
+            int n = 0;
+            foreach (KeyValuePair<string, DateTime> kv in fs.Started)
+                if (!fs.Finished.Contains(kv.Key) && (DateTime.UtcNow - kv.Value).TotalHours < 6) n++;
+            return n;
+        }
+
+        // Applies the logs to the sessions read from Claude's sidebar (title -> state). With no sidebar to go on
+        // (Claude closed to the tray, minimized before its list was ever read, or on its Chat tab), rowNames is
+        // null and the logs alone decide, for sessions in "known" (the ones that already have pets) or running.
+        public static void Merge(Dictionary<string, SessionInfo> sessions, List<string> rowNames, ICollection<string> known)
         {
             Dictionary<string, Info> logs = Read();
             foreach (KeyValuePair<string, Info> kv in logs)
             {
                 string title = kv.Key; Info info = kv.Value;
                 string row = null;
-                foreach (string n in rowNames) if (n == title || n.StartsWith(title + " ", StringComparison.Ordinal)) { row = n; break; }
-                if (row == null) continue;   // not in Claude's session list
+                if (rowNames != null)
+                {
+                    foreach (string n in rowNames) if (n == title || n.StartsWith(title + " ", StringComparison.Ordinal)) { row = n; break; }
+                    if (row == null) continue;   // not in Claude's session list
+                }
+                else row = title;
                 SessionInfo si;
                 sessions.TryGetValue(title, out si);
-                if (si != null && si.State == "needs") continue;   // Claude's own red (approval prompts) always wins
-                if (info.State == "ended")
+                // Color = where the conversation stands; Background (agents / jobs still running) makes it pulse.
+                if (si != null && si.State == "needs") { si.Background = info.Background; continue; }   // Claude's red wins
+                bool runningTurn = info.State == "working" && (DateTime.UtcNow - info.WriteUtc).TotalSeconds < 90;
+                string want;
+                if (info.State == "needs") want = "needs";
+                else if (runningTurn || info.Background > 0) want = "working";   // replying, or its agents / jobs still run
+                else if (info.State == "ended") want = "idle";   // absolutely done: green now
+                else continue;   // an old "working" with no fresh writes: let Claude's sidebar decide
+                if (want == "idle")
                 {
-                    if (si != null && si.State == "working") sessions.Remove(title);   // the reply is done: green now
+                    if (si != null) { if (si.State == "working") si.State = "idle"; si.Background = info.Background; continue; }
+                    // Not among the sidebar's busy sessions: only needs an entry if jobs still run, or (logs only)
+                    // to refresh a pet that already exists.
+                    if (info.Background == 0 && (rowNames != null || known == null || !known.Contains(title))) continue;
                 }
-                else if (info.State == "needs" || (info.State == "working" && (DateTime.UtcNow - info.WriteUtc).TotalSeconds < 90))
-                {
-                    // A turn running per a fresh log (e.g. woken by a helper session while Claude is minimized).
-                    if (si == null) { si = new SessionInfo(); si.Title = title; si.Row = row; sessions[title] = si; }
-                    si.State = info.State;
-                }
+                if (si == null) { si = new SessionInfo(); si.Title = title; si.Row = row; sessions[title] = si; }
+                si.State = want;
+                si.Background = info.Background;
             }
         }
     }
@@ -915,13 +1000,15 @@ namespace ClaudeLight
         public List<SessionInfo> Sessions = new List<SessionInfo>();
         public List<string> RowNames = new List<string>();   // every sidebar row, with or without a status
         public string OpenTitle;   // the session Claude is showing right now (from its "<title>, rename session" button)
+        public bool LogsOnly;      // Claude's session list couldn't be read; the sessions come from the logs alone
     }
 
     class SessionInfo
     {
         public string Row = "";     // the sidebar row's full name, used to find it again when clicked
         public string Title = "";   // session title without the status
-        public string State = "";   // working | needs | done
+        public string State = "";   // working | needs | done | idle (idle only from the logs)
+        public int Background;      // agents / background commands still running (from the session log)
     }
 
     static class Scanner
@@ -1003,7 +1090,8 @@ namespace ClaudeLight
             WindowInfo w = FindClaude(s.ProcessNames);
             if (!w.Running) { res.State = "off"; return res; }
             res.State = "ready";
-            if (w.Hwnd == IntPtr.Zero) return res;   // running in the tray with no window open
+            // Running in the tray with no window open: the session logs are all there is to go on.
+            if (w.Hwnd == IntPtr.Zero) return s.ReadSessionLogs ? FromLogsOnly(res) : res;
 
             res.Foreground = Native.GetForegroundWindow() == w.Hwnd;
             bool minimized = Native.IsIconic(w.Hwnd);
@@ -1011,7 +1099,14 @@ namespace ClaudeLight
             string source;
             List<Item> found = ReadSmart(w.Hwnd, s, out source);
             int rows = CountSessionRows(found);
-            if (found.Count < 8) { res.State = "waking"; return res; }   // only the title bar: nothing to go on yet
+            if (found.Count < 8)
+            {
+                // Only the title bar: right after Claude starts, its window shows accessibility tools almost nothing
+                // until a UI Automation client asks for it. Ask (now and then), and meanwhile go by the logs.
+                PokeUia(w.Hwnd);
+                if (s.ReadSessionLogs) { res.Hwnd = w.Hwnd; return FromLogsOnly(res); }
+                res.State = "waking"; return res;
+            }
             if (source != LastSource) { Log.Write("scan: " + source); LastSource = source; }
             res.OpenTitle = ReadOpenTitle();
 
@@ -1057,10 +1152,31 @@ namespace ClaudeLight
             // Claude stops updating its window for accessibility tools while it's minimized, so the sidebar can
             // keep saying "Running" long after a reply ended. Each session's log file on disk is written the moment
             // a turn starts or ends, so where the two disagree, the log decides (Claude's red still wins).
-            if (s.ReadSessionLogs && res.SawRows) Transcripts.Merge(sessions, res.RowNames);
+            if (s.ReadSessionLogs)
+            {
+                if (res.SawRows) Transcripts.Merge(sessions, res.RowNames, null);
+                else { Transcripts.Merge(sessions, null, KnownTitles); res.LogsOnly = sessions.Count > 0; }   // e.g. the Chat tab
+            }
             res.Sessions.AddRange(sessions.Values);
+            Summarize(res, needsBtn, !res.SawRows && workingBtn, needsWhat);   // with the session list in view, sessions decide
+            return res;
+        }
 
-            bool needs = needsBtn, working = !res.SawRows && workingBtn;   // with the session list in view, sessions decide
+        // Session titles that already have pets; set by the tray before each scan (used when only the logs can be read).
+        public static volatile string[] KnownTitles = new string[0];
+
+        static ScanResult FromLogsOnly(ScanResult res)
+        {
+            Dictionary<string, SessionInfo> sessions = new Dictionary<string, SessionInfo>();
+            Transcripts.Merge(sessions, null, KnownTitles);
+            res.Sessions.AddRange(sessions.Values);
+            res.LogsOnly = true;
+            Summarize(res, false, false, "");
+            return res;
+        }
+
+        static void Summarize(ScanResult res, bool needs, bool working, string needsWhat)
+        {
             int busy = 0;
             string firstBusy = "";
             foreach (SessionInfo si in res.Sessions)
@@ -1070,7 +1186,21 @@ namespace ClaudeLight
             }
             if (needs) { res.State = "needs"; res.Detail = needsWhat; }
             else if (working) { res.State = "working"; res.Detail = busy > 1 ? busy + " sessions" : firstBusy; }
-            return res;
+        }
+
+        // A UI Automation request makes Chromium build its accessibility tree (MSAA alone doesn't, right after start).
+        static DateTime nextPoke = DateTime.MinValue;
+        static void PokeUia(IntPtr hwnd)
+        {
+            if (DateTime.Now < nextPoke) return;
+            nextPoke = DateTime.Now.AddSeconds(10);
+            try
+            {
+                AutomationElement.FromHandle(hwnd).FindFirst(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink));
+                Log.Write("scan: asked Claude's window to show its contents");
+            }
+            catch { }
         }
 
         // Opens a session in Claude by invoking its sidebar row (the same as clicking it).
@@ -1611,11 +1741,13 @@ namespace ClaudeLight
             icons["ready"] = MakePet(Color.FromArgb(70, 196, 96), black, black);
             icons["working"] = MakePet(Color.FromArgb(255, 210, 0), black, black);
             icons["needs"] = MakePet(Color.FromArgb(232, 52, 52), black, black);
-            // Animation frames: the yellow pet at 30 brightness steps (one slow fade down and back up), and a white pet.
+            // Animation frames: each color at 30 brightness steps (one slow fade down and back up), and a white pet.
             for (int f = 0; f < PulseFrames; f++)
             {
                 double k = 0.7 + 0.3 * Math.Cos(2 * Math.PI * f / PulseFrames);   // 1.0 -> 0.4 -> 1.0 (stays visible)
                 pulse[f] = MakePet(Color.FromArgb((int)(255 * k), (int)(210 * k), 0), black, black);
+                pulseRed[f] = MakePet(Color.FromArgb((int)(232 * k), (int)(52 * k), (int)(52 * k)), black, black);
+                pulseGreen[f] = MakePet(Color.FromArgb((int)(70 * k), (int)(196 * k), (int)(96 * k)), black, black);
             }
             whitePet = MakePet(white, black, black);
 
@@ -1667,8 +1799,10 @@ namespace ClaudeLight
         // ---- Optional animations ---------------------------------------------------------------
         // Pulse while working: yellow fades bright -> dark -> bright every 3 s.
         // Blink when done: a green "done, unread" pet turns white for 0.3 s every 2.5 s, until you open the session.
+        // Pulsing means something is still running: the reply itself, or agents / background jobs the session
+        // started. The color says where the conversation stands: yellow replying, red waiting for you, green done.
         const int PulseFrames = 30;
-        Icon[] pulse = new Icon[PulseFrames];
+        Icon[] pulse = new Icon[PulseFrames], pulseRed = new Icon[PulseFrames], pulseGreen = new Icon[PulseFrames];
         Icon whitePet;
         System.Windows.Forms.Timer anim;
         int animTick = 0;
@@ -1677,7 +1811,12 @@ namespace ClaudeLight
         Icon IconFor(SessionPet p)
         {
             string st = p.State;
-            if (st == "working" && settings.PulseWorking) return pulse[animTick % PulseFrames];
+            bool running = st == "working" || p.Background > 0;
+            if (running && settings.PulseWorking)
+            {
+                Icon[] frames = st == "needs" ? pulseRed : pulse;   // green never pulses: green means absolutely done
+                return frames[animTick % PulseFrames];
+            }
             if ((st == "done" || st == "idle") && p.Unseen && settings.BlinkDone && animTick % 25 < 3) return whitePet;
             Icon ic;
             return icons.TryGetValue(st == "done" || st == "idle" ? "ready" : st, out ic) ? ic : icons["off"];
@@ -1804,6 +1943,9 @@ namespace ClaudeLight
             if (scanning) return;
             scanning = true;
             Settings s = settings;
+            List<string> known = new List<string>();
+            foreach (SessionPet p in pets) if (p.Active) known.Add(p.Title);
+            Scanner.KnownTitles = known.ToArray();
             ThreadPool.QueueUserWorkItem(delegate
             {
                 ScanResult r = null;
@@ -1828,9 +1970,9 @@ namespace ClaudeLight
             string next = r.State;
             if (next == "waking") return;   // keep the current color while Claude's tree is being built
             if (next == "off") SetPetsOff();
-            else if (r.SawRows) { UpdatePets(r); lastRowsSeen = DateTime.Now; }
-            // With the Code tab's session list in view, the session pets give the alerts (naming the session).
-            bool petsAlert = settings.SessionPets && r.SawRows;
+            else if (r.SawRows || r.LogsOnly) { UpdatePets(r); if (r.SawRows) lastRowsSeen = DateTime.Now; }
+            // With the session list in view (or the logs to go by), the session pets give the alerts (naming the session).
+            bool petsAlert = settings.SessionPets && (r.SawRows || r.LogsOnly);
 
             // The overall pet settles the same way as the session pets before turning green.
             if (next == "ready" && (state == "working" || state == "needs"))
@@ -1873,6 +2015,7 @@ namespace ClaudeLight
             public DateTime WorkStart = DateTime.MinValue;
             public DateTime QuietSince = DateTime.MinValue;   // when it first looked done, while still yellow or red
             public bool Unseen;   // finished and not looked at yet: blinks (if on) until you click it or open the session
+            public int Background;   // agents / background commands still running for this session
         }
         List<SessionPet> pets = new List<SessionPet>();
         IntPtr claudeHwnd = IntPtr.Zero;
@@ -1911,10 +2054,15 @@ namespace ClaudeLight
                 {
                     now.Remove(p.Title);
                     p.Misses = 0;
-                    p.Row = si.Row;
+                    if (!r.LogsOnly) p.Row = si.Row;
                     if (si.State == p.State) p.QuietSince = DateTime.MinValue;
                     else if (Calming(p, si.State)) { if (Settled(p)) SetPetState(p, si.State, alertOk); }
                     else { p.QuietSince = DateTime.MinValue; SetPetState(p, si.State, alertOk); }
+                    if (p.Background != si.Background) { p.Background = si.Background; SetPetTip(p); }
+                }
+                else if (r.LogsOnly)
+                {
+                    // Only the logs to go by: no news about this session, so leave its pet as it is.
                 }
                 else
                 {
@@ -1925,6 +2073,7 @@ namespace ClaudeLight
                         // Keep the pet, green, until the session runs again. (The row is there, so this isn't a
                         // half-finished read; act on it at once.)
                         p.Misses = 0;
+                        if (p.Background != 0) { p.Background = 0; SetPetTip(p); }   // no news of running jobs either
                         if (p.State != "idle" && (!Calming(p, "idle") || Settled(p)))
                         {
                             if (p.State == "working") PetAlertDone(p, alertOk);
@@ -2066,6 +2215,7 @@ namespace ClaudeLight
         {
             string st = p.State;
             string label = st == "working" ? "working" : st == "needs" ? "needs you" : st == "off" ? "Claude is closed" : p.Unseen ? "done, new" : "done";
+            if (p.Background > 0 && st != "off") label += ", " + p.Background + " running";
             string tip = ShortTitle(p.Title) + ": " + label;
             if (tip.Length > 63) tip = ShortTitle(p.Title).Substring(0, Math.Max(0, 60 - label.Length - 2)) + "...: " + label;
             p.Icon.Text = TrayText(tip);
@@ -2222,6 +2372,15 @@ namespace ClaudeLight
                 err.Enabled = false;
                 m.Items.Add(err);
             }
+            ToolStripMenuItem exit = new ToolStripMenuItem("Exit Claude Light");
+            exit.Click += delegate { Quit(); };
+            m.Items.Add(exit);
+            if (Installer.IsInstalledCopy())
+            {
+                ToolStripMenuItem un = new ToolStripMenuItem("Uninstall Claude Light...");
+                un.Click += delegate { try { Process.Start(Installer.ExePath, "/uninstall"); } catch { } };
+                m.Items.Add(un);
+            }
 
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Check("Pop-up alerts", settings.Popups, delegate { settings.Popups = !settings.Popups; SaveSettings(); }));
@@ -2274,15 +2433,19 @@ namespace ClaudeLight
             trouble.DropDownItems.Add(log);
             m.Items.Add(trouble);
             m.Items.Add(Check("Start with Windows", StartsWithWindows, delegate { StartsWithWindows = !StartsWithWindows; }));
-            if (Installer.IsInstalledCopy())
+            // The tray menu opens upward from the cursor, so the last item is the easiest to hit by accident:
+            // make it something harmless. Exit and Uninstall sit at the top, far from the cursor.
+            m.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem openClaude = new ToolStripMenuItem("Open Claude");
+            openClaude.Font = new Font(openClaude.Font, FontStyle.Bold);
+            openClaude.Click += delegate
             {
-                ToolStripMenuItem un = new ToolStripMenuItem("Uninstall Claude Light...");
-                un.Click += delegate { try { Process.Start(Installer.ExePath, "/uninstall"); } catch { } };
-                m.Items.Add(un);
-            }
-            ToolStripMenuItem exit = new ToolStripMenuItem("Exit");
-            exit.Click += delegate { Quit(); };
-            m.Items.Add(exit);
+                IntPtr h = Scanner.FindClaude(settings.ProcessNames).Hwnd;
+                if (h == IntPtr.Zero) return;
+                if (Native.IsIconic(h)) Native.ShowWindow(h, 9);
+                Native.SetForegroundWindow(h);
+            };
+            m.Items.Add(openClaude);
             foreach (ToolStripItem it in m.Items)
             {
                 ToolStripMenuItem mi = it as ToolStripMenuItem;
