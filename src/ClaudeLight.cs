@@ -553,8 +553,8 @@ namespace ClaudeLight
         public string[] DoneRows = new string[] { "Unread response" };
         public bool SessionPets = true;   // one extra pet per busy / waiting / finished session
         public bool MainPet = false;      // the overall pet; shown anyway while there are no session pets
-        public bool PulseWorking = false; // yellow pets fade bright to dark and back while their session works
-        public bool BlinkDone = false;    // green "done, unread" pets turn white for a moment every few seconds
+        public bool PulseWorking = true;  // yellow pets fade bright to dark and back while their session works
+        public bool BlinkDone = true;     // green "done, unread" pets turn white for a moment every few seconds
 
         const int CurrentVersion = 5;   // 5 = 1.2: scans every 2 s (was 1 s)
         int version = 0;
