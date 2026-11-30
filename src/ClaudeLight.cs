@@ -539,7 +539,7 @@ namespace ClaudeLight
         public int ScanIntervalMs = 2000;
         // A session often ends its turn for a few seconds while its helpers keep working, then picks up again;
         // a pet only turns green after this many quiet seconds. Turning yellow or red is always immediate.
-        public int GreenAfterSeconds = 20;
+        public int GreenAfterSeconds = 8;   // covers the most common short pauses; long enough waits feel broken
         public int FullWalkSeconds = 60;    // how often the whole window is walked again (the scans between read only the session list)
         public string[] ProcessNames = new string[] { "claude" };
         // Seen in Claude 6.28899 (2026-11-28): the composer's "Stop" / "Stop response" button while a reply is
@@ -556,7 +556,7 @@ namespace ClaudeLight
         public bool PulseWorking = true;  // yellow pets fade bright to dark and back while their session works
         public bool BlinkDone = true;     // green "done, unread" pets turn white for a moment every few seconds
 
-        const int CurrentVersion = 5;   // 5 = 1.2: scans every 2 s (was 1 s)
+        const int CurrentVersion = 6;   // 5 = scans every 2 s (was 1 s); 6 = green after 8 s quiet (was 20 s)
         int version = 0;
 
         public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeLight"); } }
@@ -625,8 +625,8 @@ namespace ClaudeLight
                 }
                 else
                 {
-                    // Keep the lists from 1.1 (they match today's defaults); move the old 1 s default to 2 s.
-                    if (s.version == 4)
+                    // Keep the lists from 1.1 / early 1.2 (they match today's defaults); move old defaults to new ones.
+                    if (s.version == 4 || s.version == 5)
                     {
                         string[] l;
                         if (lists.TryGetValue("wb", out l)) s.WorkingButtons = l;
@@ -636,6 +636,7 @@ namespace ClaudeLight
                         if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
                     }
                     if (s.version < 5 && s.ScanIntervalMs == 1000) s.ScanIntervalMs = 2000;
+                    if (s.version < 6 && s.GreenAfterSeconds == 20) s.GreenAfterSeconds = 8;
                     s.version = CurrentVersion; s.Save();
                 }
             }
