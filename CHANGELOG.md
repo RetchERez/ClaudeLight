@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5 (2026-11-30)
+
+- A question that Claude can't continue without stays red until you answer it, even after you've looked at the session (before, it turned green once Claude stopped showing it as unread)
+- Renamed sessions keep their pet, under the new name and in the same spot
+- The hover text says for how long: "working for 4 min", "done 12 min ago"
+- Pets keep their place on the taskbar: a session that comes back reuses the spot it had
+- New option, off by default: repeat the "done" chime every 10 seconds until you look at the finished session (Sounds menu)
+
 ## 1.4 (2026-11-30)
 
 - A session isn't done while agents or background jobs it started are still running; its pet keeps pulsing yellow until they all report back (pulsing red if it's also waiting for you), and green now means absolutely done; the hover text says how many are running

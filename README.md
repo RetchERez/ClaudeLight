@@ -7,7 +7,7 @@ A little pixel pet by your clock for every Claude session you're working in. Eac
 | Color | Means |
 |---|---|
 | Yellow | That session is replying, or agents and background jobs it started are still running |
-| Red | That session needs you: a question or an approval is waiting |
+| Red | That session needs you: a question or an approval is waiting; a question that Claude can't continue without stays red until you answer it, even after you've looked |
 | Green | That session is absolutely done: the reply and everything it started have finished |
 | Black | The Claude desktop app is closed (a single pet stands in for all of them until Claude opens again) |
 
@@ -15,7 +15,7 @@ A little pixel pet by your clock for every Claude session you're working in. Eac
 
 ![The four colors up close](assets/pets.png)
 
-- Hover a pet to see which session it is and what it's doing
+- Hover a pet to see which session it is, what it's doing and for how long (for example "working for 4 min" or "done 12 min ago")
 - Click a pet to jump straight to that session in Claude
 - Get a pop-up and a soft chime when a session finishes or needs you (only while Claude isn't the window you're in, so it doesn't nag)
 - Right-click any pet for options
@@ -78,7 +78,7 @@ Claude Light does not collect any data about you or how you use it.
 Right-click any pet:
 
 - **Pop-up alerts**, **Only alert when Claude isn't the active window**
-- **Sounds**: a soft two-note chime when a session is done and a brighter double chime when one needs you; preview both or turn them off from the menu
+- **Sounds**: a soft two-note chime when a session is done and a brighter double chime when one needs you; preview both or turn them off from the menu; you can also have the done chime repeat every 10 seconds until you look at the session (off by default)
 - **Pulse while working** (on by default): pets slowly fade bright to dark and back while anything in their session is running (the reply, or agents and background jobs)
 - **Blink when done** (on by default): after a session finishes, its green pet turns white for a moment every few seconds until you look at that session in Claude (or click the pet), like an unread message
 - **Update while Claude is minimized** (on by default): also reads Claude Code's session logs, so pets change on time even while Claude is minimized (see How it works)
@@ -96,8 +96,6 @@ Settings are kept in `%LOCALAPPDATA%\ClaudeLight\settings.ini`. Claude Light rel
 **Pets don't update while I'm in Claude's Chat tab.** The per-session pets follow the Code tab's session list; they keep their last color until the list is back in view. The right-click menu tells you when it can't see the list and how old the colors are.
 
 **A pet turns green and then yellow again.** A session can stop for a moment between steps while its helpers keep working, and the pet shows that honestly. If you'd rather it waited, set `GreenAfterSeconds` in settings.ini (for example `8`) and pets turn green only after that many quiet seconds.
-
-**A session's pet disappeared after I renamed the session.** Pets follow sessions by name; the renamed session gets a new pet the next time it runs.
 
 ## Build from source
 

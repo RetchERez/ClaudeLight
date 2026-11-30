@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Light")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
-[assembly: AssemblyInformationalVersion("1.4")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyInformationalVersion("1.5")]
 
 namespace ClaudeLight
 {
     static class Program
     {
-        public const string Version = "1.4";
+        public const string Version = "1.5";
         public const string QuitEventName = "Local\\ClaudeLightQuit";
         public const string HelloEventName = "Local\\ClaudeLightHello";
         public const string MutexName = "Local\\ClaudeLightDesktopTray";
@@ -177,6 +177,7 @@ namespace ClaudeLight
             string tail = ReadTail(path, 1024 * 1024);
             string[] lines = tail.Split('\n');
             string state = null, title = null;
+            int stateLine = -1;
             for (int i = lines.Length - 1; i >= 0 && (state == null || title == null); i--)
             {
                 string line = lines[i];
@@ -192,11 +193,54 @@ namespace ClaudeLight
                 string type = Str(d, "type");
                 if (type == "custom-title") { if (title == null) title = Str(d, "customTitle"); continue; }
                 object side; if (d.TryGetValue("isSidechain", out side) && side is bool && (bool)side) continue;   // a helper agent's step
-                if (state == null) state = StateOf(type, d);
+                if (state == null) { state = StateOf(type, d); if (state != null) stateLine = i; }
             }
+            // A reply that ended with a *blocking* question (Claude can't go on without your answer) still needs you,
+            // even after Claude's sidebar stops saying "Awaiting input" because you looked at it.
+            if (state == "ended" && stateLine > 0 && EndedWithBlockingAsk(lines, stateLine)) state = "needs";
             if (title == null && fs.Title == null) title = FindTitleInWholeFile(path);
+            if (title != null && fs.Title != null && title != fs.Title)
+                lock (renames) renames[fs.Title] = title;   // renamed: its pet keeps going under the new name
             if (title != null) fs.Title = title;
             if (state != null) fs.State = state;
+        }
+
+        // Within the turn that just ended (back to your last message), was there a wrap-up with "blocked": true?
+        static bool EndedWithBlockingAsk(string[] lines, int from)
+        {
+            for (int i = from - 1, seen = 0; i >= 0 && seen < 400; i--, seen++)
+            {
+                string line = lines[i];
+                if (line.Length < 2 || line[0] != '{') continue;
+                bool userPrompt = line.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) >= 0 && line.IndexOf("tool_result", StringComparison.Ordinal) < 0;
+                if (userPrompt) return false;   // reached your message: no blocking question in this turn
+                if (line.IndexOf("mcp__ccd_turn__wrap_up", StringComparison.Ordinal) < 0) continue;
+                try
+                {
+                    Dictionary<string, object> d = json.DeserializeObject(line) as Dictionary<string, object>;
+                    Dictionary<string, object> msg = d != null && d.ContainsKey("message") ? d["message"] as Dictionary<string, object> : null;
+                    object[] content = msg != null && msg.ContainsKey("content") ? msg["content"] as object[] : null;
+                    if (content == null) continue;
+                    foreach (object c in content)
+                    {
+                        Dictionary<string, object> part = c as Dictionary<string, object>;
+                        if (part == null || Str(part, "name") != "mcp__ccd_turn__wrap_up") continue;
+                        Dictionary<string, object> input = part.ContainsKey("input") ? part["input"] as Dictionary<string, object> : null;
+                        object b;
+                        if (input != null && input.TryGetValue("blocked", out b) && b is bool) return (bool)b;
+                        return false;
+                    }
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        // Old title -> new title, for sessions renamed since the last time the tray asked.
+        static readonly Dictionary<string, string> renames = new Dictionary<string, string>();
+        public static Dictionary<string, string> TakeRenames()
+        {
+            lock (renames) { Dictionary<string, string> r = new Dictionary<string, string>(renames); renames.Clear(); return r; }
         }
 
         static string StateOf(string type, Dictionary<string, object> d)
@@ -826,6 +870,7 @@ namespace ClaudeLight
         public bool PulseWorking = true;  // yellow pets fade bright to dark and back while their session works
         public bool BlinkDone = true;     // green "done, unread" pets turn white for a moment every few seconds
         public bool ReadSessionLogs = true; // also read Claude Code's session log files, which keep updating while Claude is minimized
+        public bool RepeatDoneSound = false; // repeat the "done" chime every 10 s until you look at the finished session
 
         const int CurrentVersion = 7;   // 5 = scans every 2 s (was 1 s); 7 = green right away (early 1.2 builds waited 20 / 8 s)
         int version = 0;
@@ -868,6 +913,7 @@ namespace ClaudeLight
                         case "pulseworking": s.PulseWorking = on; break;
                         case "blinkdone": s.BlinkDone = on; break;
                         case "readsessionlogs": s.ReadSessionLogs = on; break;
+                        case "repeatdonesound": s.RepeatDoneSound = on; break;
                         case "donerows": lists["dr"] = SplitList(v); break;
                         case "onlywhenunfocused": s.OnlyWhenUnfocused = on; break;
                         case "minsecondsfordonepopup": if (int.TryParse(v, out n)) s.MinSecondsForDonePopup = n; break;
@@ -892,7 +938,7 @@ namespace ClaudeLight
                     if (lists.TryGetValue("nr", out l)) s.NeedsRows = l;
                     if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
                     // Write back any options this file doesn't list yet, so every option can be seen and edited.
-                    foreach (string key in new string[] { "pulseworking", "blinkdone", "readsessionlogs", "greenafterseconds", "fullwalkseconds", "mainpet", "sessionpets" })
+                    foreach (string key in new string[] { "pulseworking", "blinkdone", "readsessionlogs", "repeatdonesound", "greenafterseconds", "fullwalkseconds", "mainpet" })
                         if (!seen.Contains(key)) { s.Save(); break; }
                 }
                 else
@@ -934,6 +980,7 @@ namespace ClaudeLight
                 sb.AppendLine("PulseWorking=" + (PulseWorking ? "1" : "0"));
                 sb.AppendLine("BlinkDone=" + (BlinkDone ? "1" : "0"));
                 sb.AppendLine("ReadSessionLogs=" + (ReadSessionLogs ? "1" : "0"));
+                sb.AppendLine("RepeatDoneSound=" + (RepeatDoneSound ? "1" : "0"));
                 sb.AppendLine("OnlyWhenUnfocused=" + (OnlyWhenUnfocused ? "1" : "0"));
                 sb.AppendLine("MinSecondsForDonePopup=" + MinSecondsForDonePopup);
                 sb.AppendLine("ScanIntervalMs=" + ScanIntervalMs);
@@ -1001,6 +1048,7 @@ namespace ClaudeLight
         public List<string> RowNames = new List<string>();   // every sidebar row, with or without a status
         public string OpenTitle;   // the session Claude is showing right now (from its "<title>, rename session" button)
         public bool LogsOnly;      // Claude's session list couldn't be read; the sessions come from the logs alone
+        public Dictionary<string, string> Renames;   // old title -> new title (from the session logs)
     }
 
     class SessionInfo
@@ -1087,6 +1135,7 @@ namespace ClaudeLight
         public static ScanResult Scan(Settings s)
         {
             ScanResult res = new ScanResult();
+            if (s.ReadSessionLogs) res.Renames = Transcripts.TakeRenames();
             WindowInfo w = FindClaude(s.ProcessNames);
             if (!w.Running) { res.State = "off"; return res; }
             res.State = "ready";
@@ -1822,8 +1871,16 @@ namespace ClaudeLight
             return icons.TryGetValue(st == "done" || st == "idle" ? "ready" : st, out ic) ? ic : icons["off"];
         }
 
+        int clockTick = 0;
         void Animate()
         {
+            clockTick++;
+            // Every 30 s: refresh the "for 4 min" / "12 min ago" part of each hover text.
+            if (clockTick % 300 == 0) foreach (SessionPet p in pets) if (p.Active && p.Icon.Visible) SetPetTip(p);
+            // Every 10 s, if turned on: repeat the "done" chime while a finished session hasn't been looked at.
+            if (clockTick % 100 == 0 && settings.Sounds && settings.RepeatDoneSound)
+                foreach (SessionPet p in pets)
+                    if (p.Active && p.Unseen && p.Background == 0 && (p.State == "done" || p.State == "idle")) { Chimes.PlayDone(); break; }
             bool on = settings.PulseWorking || settings.BlinkDone;
             if (!on && !animShown) return;   // nothing animating and nothing to put back
             animShown = on;
@@ -2016,6 +2073,7 @@ namespace ClaudeLight
             public DateTime QuietSince = DateTime.MinValue;   // when it first looked done, while still yellow or red
             public bool Unseen;   // finished and not looked at yet: blinks (if on) until you click it or open the session
             public int Background;   // agents / background commands still running for this session
+            public DateTime Since = DateTime.Now;   // when its color last changed (for "for 4 min" / "12 min ago")
         }
         List<SessionPet> pets = new List<SessionPet>();
         IntPtr claudeHwnd = IntPtr.Zero;
@@ -2042,6 +2100,16 @@ namespace ClaudeLight
             Dictionary<string, SessionInfo> now = new Dictionary<string, SessionInfo>();
             foreach (SessionInfo si in r.Sessions) now[si.Title] = si;
             bool changed = false;
+            // A renamed session keeps its pet (and its place on the taskbar) under the new name.
+            if (r.Renames != null)
+                foreach (KeyValuePair<string, string> rn in r.Renames)
+                    foreach (SessionPet p in pets)
+                        if (p.Title == rn.Key)
+                        {
+                            Log.Write("pet: \"" + rn.Key + "\" renamed to \"" + rn.Value + "\"");
+                            p.Title = rn.Value; p.Misses = 0; changed = true;
+                            if (p.Active) SetPetTip(p);
+                        }
             foreach (SessionPet p in pets)
                 if (p.Active && p.State == "off") { p.State = ""; p.Misses = 1; p.Icon.Visible = true; }   // Claude is back
             UpdateMainVisible();
@@ -2091,8 +2159,10 @@ namespace ClaudeLight
             }
             foreach (SessionInfo si in now.Values)
             {
+                // Same session back again: reuse the slot it had, so its pet sits in the same spot on the taskbar.
                 SessionPet p = null;
-                foreach (SessionPet q in pets) if (!q.Active) { p = q; break; }
+                foreach (SessionPet q in pets) if (!q.Active && q.Title == si.Title) { p = q; break; }
+                if (p == null) foreach (SessionPet q in pets) if (!q.Active) { p = q; break; }
                 if (p == null) p = NewPet();
                 p.Active = true; p.Misses = 0;
                 p.Title = si.Title; p.Row = si.Row; p.State = "";
@@ -2197,7 +2267,7 @@ namespace ClaudeLight
         {
             string prev = p.State;
             p.State = st;
-            if (st != prev) Log.Write("pet: \"" + p.Title + "\" " + (prev.Length > 0 ? prev : "new") + " -> " + st);
+            if (st != prev) { Log.Write("pet: \"" + p.Title + "\" " + (prev.Length > 0 ? prev : "new") + " -> " + st); p.Since = DateTime.Now; }
             if (st == "working" && prev != "working") p.WorkStart = DateTime.Now;
             if (st == "needs" && prev != "needs" && alertOk)
                 PetAlert(p, ShortTitle(p.Title) + " needs you", "It's waiting for your answer or approval. Click to open it.", true);
@@ -2216,6 +2286,12 @@ namespace ClaudeLight
             string st = p.State;
             string label = st == "working" ? "working" : st == "needs" ? "needs you" : st == "off" ? "Claude is closed" : p.Unseen ? "done, new" : "done";
             if (p.Background > 0 && st != "off") label += ", " + p.Background + " running";
+            if (st != "off")
+            {
+                TimeSpan t = DateTime.Now - p.Since;
+                string span = t.TotalMinutes < 1 ? "" : t.TotalHours < 1 ? (int)t.TotalMinutes + " min" : (int)t.TotalHours + " h " + t.Minutes + " min";
+                if (span.Length > 0) label += st == "done" || st == "idle" ? " " + span + " ago" : " for " + span;
+            }
             string tip = ShortTitle(p.Title) + ": " + label;
             if (tip.Length > 63) tip = ShortTitle(p.Title).Substring(0, Math.Max(0, 60 - label.Length - 2)) + "...: " + label;
             p.Icon.Text = TrayText(tip);
@@ -2396,6 +2472,8 @@ namespace ClaudeLight
             ToolStripMenuItem hearNeeds = new ToolStripMenuItem("Preview \"needs you\"");
             hearNeeds.Click += delegate { Chimes.PlayNeeds(); };
             sounds.DropDownItems.Add(hearNeeds);
+            sounds.DropDownItems.Add(Check("Repeat \"done\" every 10 seconds until seen", settings.RepeatDoneSound,
+                delegate { settings.RepeatDoneSound = !settings.RepeatDoneSound; SaveSettings(); }));
             m.Items.Add(sounds);
             m.Items.Add(Check("Only alert when Claude isn't the active window", settings.OnlyWhenUnfocused,
                 delegate { settings.OnlyWhenUnfocused = !settings.OnlyWhenUnfocused; SaveSettings(); }));
