@@ -9,7 +9,7 @@ Steadier pets: no more freezing, no more green while a session is still busy.
 - Half-finished reads of Claude's window are ignored instead of turning pets green or removing them
 - The right-click menu says when Claude's session list can't be seen and how old the colors are
 - Much lower CPU use (about 1% of one core), and clicking a pet opens its session right away
-- New, on by default: yellow pets pulse while their session works, and a finished session's green pet blinks white until you click it or switch to that session (turn either off in the right-click menu)
+- New, on by default: yellow pets pulse while their session works, and a finished session's green pet blinks white until you look at that session in Claude, like an unread message (turn either off in the right-click menu)
 - Menu fixes at 125% / 150% display scaling
 
 ## Install or update

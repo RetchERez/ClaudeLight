@@ -65,7 +65,7 @@ Right-click any pet:
 - **Pop-up alerts**, **Only alert when Claude isn't the active window**
 - **Sounds**: a soft two-note chime when a session is done and a brighter double chime when one needs you; preview both or turn them off from the menu
 - **Pulse while working** (on by default): yellow pets slowly fade bright to dark and back while their session works
-- **Blink when done** (on by default): after a session finishes, its green pet turns white for a moment every few seconds until you click the pet, switch to that session in Claude, or it starts working again
+- **Blink when done** (on by default): after a session finishes, its green pet turns white for a moment every few seconds until you look at that session in Claude (or click the pet), like an unread message
 - **One pet per session**: turn off to get a single pet for everything instead
 - **Show overall pet**: an extra pet that sums up all sessions
 - **Remove finished (green) pets**

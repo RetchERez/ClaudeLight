@@ -8,7 +8,7 @@
 - The right-click menu says when Claude's session list can't be seen and how old the colors are
 - Much lower CPU use: about 1% of one core instead of 10-20%; it remembers Claude's session rows and only asks them for their status
 - Clicking a pet opens its session right away (it could take up to 20 seconds) and works in every window mode
-- New, on by default (turn either off in the menu): Pulse while working (yellow pets fade bright to dark and back) and Blink when done (after a session finishes, its green pet turns white for a moment every few seconds until you click it, switch to that session, or it runs again; this works even if you were watching the session when it finished)
+- New, on by default (turn either off in the menu): Pulse while working (yellow pets fade bright to dark and back) and Blink when done (after a session finishes, its green pet turns white for a moment every few seconds until you look at that session in Claude or click the pet, like an unread message)
 - Menu fixes: ticks drawn properly at 125% / 150% display scaling, and the Sounds submenu shows "Sounds: on / off" instead of a confusing tick
 
 ## 1.1 (2026-11-28)

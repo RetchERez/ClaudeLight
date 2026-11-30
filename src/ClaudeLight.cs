@@ -1751,15 +1751,13 @@ namespace ClaudeLight
                 p.Icon.Visible = true;
                 changed = true;
             }
-            // Switching to a finished session in Claude counts as having seen it (stops its blink). A session that
-            // finishes while it's already open keeps blinking until you click its pet or it runs again.
-            if (r.OpenTitle != null && r.OpenTitle != lastOpenTitle)
+            // Like "unread": a finished session's pet blinks until you look at it, meaning Claude is the active
+            // window and that session is the one on screen. (Clicking the pet also counts.)
+            if (r.Foreground && r.OpenTitle != null)
                 foreach (SessionPet p in pets)
-                    if (p.Active && p.Title == r.OpenTitle && (p.State == "done" || p.State == "idle")) MarkSeen(p);
-            if (r.OpenTitle != null) lastOpenTitle = r.OpenTitle;
+                    if (p.Active && p.Unseen && p.Title == r.OpenTitle && (p.State == "done" || p.State == "idle")) MarkSeen(p);
             if (changed) SavePets();
         }
-        string lastOpenTitle;
 
         // The pet list is kept in pets.txt (one session title per line) so the pets come back after a restart.
         static string PetsFile { get { return Path.Combine(Settings.Dir, "pets.txt"); } }
