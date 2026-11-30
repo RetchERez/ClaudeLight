@@ -725,6 +725,7 @@ namespace ClaudeLight
         public bool SawRows;   // false = no answer about sessions (e.g. still waking), so leave session pets alone
         public List<SessionInfo> Sessions = new List<SessionInfo>();
         public List<string> RowNames = new List<string>();   // every sidebar row, with or without a status
+        public string OpenTitle;   // the session Claude is showing right now (from its "<title>, rename session" button)
     }
 
     class SessionInfo
@@ -789,6 +790,23 @@ namespace ClaudeLight
         static IAccessible cachedList;
         static List<IAccessible> cachedRows;               // the session-row links themselves
         static DateTime nextListWalk = DateTime.MinValue;
+        static IAccessible cachedHeader;                   // the open session's "<title>, rename session" button
+
+        // The title of the session Claude is showing, or null if it can't be read.
+        static string ReadOpenTitle()
+        {
+            IAccessible h = cachedHeader;
+            if (h == null) return null;
+            try
+            {
+                string n = h.get_accName(0);
+                const string suffix = ", rename session";
+                if (n != null && n.EndsWith(suffix, StringComparison.Ordinal)) return n.Substring(0, n.Length - suffix.Length);
+            }
+            catch { }
+            cachedHeader = null;
+            return null;
+        }
 
         public static ScanResult Scan(Settings s)
         {
@@ -806,6 +824,7 @@ namespace ClaudeLight
             int rows = CountSessionRows(found);
             if (found.Count < 8) { res.State = "waking"; return res; }   // only the title bar: nothing to go on yet
             if (source != LastSource) { Log.Write("scan: " + source); LastSource = source; }
+            res.OpenTitle = ReadOpenTitle();
 
             // A read taken while Claude rebuilds its tree can be missing most rows. Don't act on it (that would
             // turn busy pets green or drop them): keep the colors, and only accept a lower count once it repeats.
@@ -1157,6 +1176,7 @@ namespace ClaudeLight
             List<int> mic = null;
             List<int> path = new List<int>();
             int budget = 6000;
+            cachedHeader = null;
             LearnWalk(root, path, 0, ref budget, items, groupButtons, ref mic);
             listPath = null;
             if (groupButtons.Count >= 2)
@@ -1206,6 +1226,7 @@ namespace ClaudeLight
                         items.Add(it);
                         if (role == ROLE_PUSHBUTTON && name.StartsWith("New session in ", StringComparison.Ordinal)) rowButtons.Add(new List<int>(path));
                         if (role == ROLE_PUSHBUTTON && mic == null && name.IndexOf("record", StringComparison.OrdinalIgnoreCase) >= 0) mic = new List<int>(path);
+                        if (role == ROLE_PUSHBUTTON && name.EndsWith(", rename session", StringComparison.Ordinal)) cachedHeader = a;
                     }
                     if (role == ROLE_LINK) descend = false;
                 }
@@ -1455,10 +1476,11 @@ namespace ClaudeLight
         int animTick = 0;
         bool animShown = false;
 
-        Icon IconFor(string st)
+        Icon IconFor(SessionPet p)
         {
+            string st = p.State;
             if (st == "working" && settings.PulseWorking) return pulse[animTick % PulseFrames];
-            if (st == "done" && settings.BlinkDone && animTick % 25 < 3) return whitePet;
+            if ((st == "done" || st == "idle") && p.Unseen && settings.BlinkDone && animTick % 25 < 3) return whitePet;
             Icon ic;
             return icons.TryGetValue(st == "done" || st == "idle" ? "ready" : st, out ic) ? ic : icons["off"];
         }
@@ -1472,7 +1494,7 @@ namespace ClaudeLight
             foreach (SessionPet p in pets)
             {
                 if (!p.Active || !p.Icon.Visible || p.State == "" || p.State == "off") continue;
-                Icon want = IconFor(p.State);
+                Icon want = IconFor(p);
                 if (!ReferenceEquals(p.Icon.Icon, want)) p.Icon.Icon = want;
             }
             if (tray.Visible && (state == "working" || state == "ready" || state == "needs"))
@@ -1652,6 +1674,7 @@ namespace ClaudeLight
             public int Misses;
             public DateTime WorkStart = DateTime.MinValue;
             public DateTime QuietSince = DateTime.MinValue;   // when it first looked done, while still yellow or red
+            public bool Unseen;   // finished and not looked at yet: blinks (if on) until you click it or open the session
         }
         List<SessionPet> pets = new List<SessionPet>();
         IntPtr claudeHwnd = IntPtr.Zero;
@@ -1728,8 +1751,15 @@ namespace ClaudeLight
                 p.Icon.Visible = true;
                 changed = true;
             }
+            // Switching to a finished session in Claude counts as having seen it (stops its blink). A session that
+            // finishes while it's already open keeps blinking until you click its pet or it runs again.
+            if (r.OpenTitle != null && r.OpenTitle != lastOpenTitle)
+                foreach (SessionPet p in pets)
+                    if (p.Active && p.Title == r.OpenTitle && (p.State == "done" || p.State == "idle")) MarkSeen(p);
+            if (r.OpenTitle != null) lastOpenTitle = r.OpenTitle;
             if (changed) SavePets();
         }
+        string lastOpenTitle;
 
         // The pet list is kept in pets.txt (one session title per line) so the pets come back after a restart.
         static string PetsFile { get { return Path.Combine(Settings.Dir, "pets.txt"); } }
@@ -1825,11 +1855,29 @@ namespace ClaudeLight
             if (st == "needs" && prev != "needs" && alertOk)
                 PetAlert(p, ShortTitle(p.Title) + " needs you", "It's waiting for your answer or approval. Click to open it.", true);
             if (st == "done" && prev == "working") PetAlertDone(p, alertOk);
+            // Finished (even while you were looking at it in Claude, which never marks it unread): new until you
+            // click its pet, open it in Claude, or it starts again. Claude's own "unread" counts too.
+            if ((st == "done" || st == "idle") && (prev == "working" || prev == "needs")) p.Unseen = true;
+            else if (st == "done" && prev == "") p.Unseen = true;
+            else if (st == "working" || st == "needs" || (st == "idle" && prev == "done")) p.Unseen = false;
             p.Icon.Icon = icons[st == "done" || st == "idle" ? "ready" : st];
-            string label = st == "working" ? "working" : st == "needs" ? "needs you" : st == "done" ? "done, unread" : st == "off" ? "Claude is closed" : "done";
+            SetPetTip(p);
+        }
+
+        void SetPetTip(SessionPet p)
+        {
+            string st = p.State;
+            string label = st == "working" ? "working" : st == "needs" ? "needs you" : st == "off" ? "Claude is closed" : p.Unseen ? "done, new" : "done";
             string tip = ShortTitle(p.Title) + ": " + label;
             if (tip.Length > 63) tip = ShortTitle(p.Title).Substring(0, Math.Max(0, 60 - label.Length - 2)) + "...: " + label;
             p.Icon.Text = TrayText(tip);
+        }
+
+        void MarkSeen(SessionPet p)
+        {
+            if (!p.Unseen) return;
+            p.Unseen = false;
+            SetPetTip(p);
         }
 
         void PetAlertDone(SessionPet p, bool alertOk)
@@ -1870,6 +1918,7 @@ namespace ClaudeLight
             IntPtr h = Scanner.FindClaude(settings.ProcessNames).Hwnd;
             if (h == IntPtr.Zero) h = claudeHwnd;
             Log.Write("click: \"" + p.Title + "\" (" + p.State + ")");
+            MarkSeen(p);
             if (h == IntPtr.Zero) { Log.Write("open: no Claude window found"); return; }
             if (Native.IsIconic(h)) Native.ShowWindow(h, 9);   // SW_RESTORE
             Native.SetForegroundWindow(h);
