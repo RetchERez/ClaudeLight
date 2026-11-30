@@ -12,7 +12,7 @@ $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $obj, $dist | Out-Null
 
 $common = @('/nologo', '/target:winexe', '/optimize+', '/langversion:5',
-    '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll',
+    '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:Accessibility.dll',
     "/r:$fw\WPF\UIAutomationClient.dll", "/r:$fw\WPF\UIAutomationTypes.dll", "/r:$fw\WPF\WindowsBase.dll")
 $src = Join-Path $root 'src\ClaudeLight.cs'
 

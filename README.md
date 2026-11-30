@@ -8,7 +8,7 @@ A little pixel pet by your clock for every Claude session you're working in. Eac
 |---|---|
 | Yellow | That session is working |
 | Red | That session needs you: a question or an approval is waiting |
-| Green | That session is done |
+| Green | That session is done (after 20 seconds of quiet, so short pauses between steps don't count) |
 | Black | The Claude desktop app is closed (a single pet stands in for all of them until Claude opens again) |
 
 ![The four colors up close](assets/pets.png)
@@ -64,6 +64,8 @@ Right-click any pet:
 
 - **Pop-up alerts**, **Only alert when Claude isn't the active window**
 - **Sounds**: a soft two-note chime when a session is done and a brighter double chime when one needs you; preview both or turn them off from the menu
+- **Pulse while working** (off by default): yellow pets slowly fade bright to dark and back while their session works
+- **Blink when done** (off by default): a green pet turns white for a moment every few seconds until you open that session
 - **One pet per session**: turn off to get a single pet for everything instead
 - **Show overall pet**: an extra pet that sums up all sessions
 - **Remove finished (green) pets**
@@ -76,7 +78,9 @@ Settings are kept in `%LOCALAPPDATA%\ClaudeLight\settings.ini`. Claude Light rel
 
 **A pet stays green while the session is clearly working, or never turns red.** A Claude update may have renamed something. Right-click a pet > Troubleshooting > **Scan Claude's buttons**, then make Claude reply (and show an approval prompt if you can) during the 15-second scan. It writes `ClaudeLight-scan.txt` to your Desktop; the button names and sidebar statuses in it go into `WorkingButtons`, `NeedsButtons`, `WorkingRows`, `NeedsRows` and `DoneRows` in settings.ini. If you find a change, please open an issue and include the relevant lines from the scan (read it first and leave out anything private, like session names).
 
-**Pets don't update while I'm in Claude's Chat tab.** The per-session pets follow the Code tab's session list; they keep their last color until the list is back in view.
+**Pets don't update while I'm in Claude's Chat tab.** The per-session pets follow the Code tab's session list; they keep their last color until the list is back in view. The right-click menu tells you when it can't see the list and how old the colors are.
+
+**A pet turns green and then yellow again.** A session can stop for a moment between steps while its helpers keep working. Pets wait 20 seconds of quiet before turning green; you can change that with `GreenAfterSeconds` in settings.ini.
 
 **A session's pet disappeared after I renamed the session.** Pets follow sessions by name; the renamed session gets a new pet the next time it runs.
 

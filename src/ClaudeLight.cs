@@ -24,21 +24,22 @@ using System.Text;
 using System.Threading;
 using System.Windows.Automation;
 using System.Windows.Forms;
+using Accessibility;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Claude Light")]
 [assembly: AssemblyProduct("Claude Light")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
-[assembly: AssemblyInformationalVersion("1.1")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyInformationalVersion("1.2")]
 
 namespace ClaudeLight
 {
     static class Program
     {
-        public const string Version = "1.1";
+        public const string Version = "1.2";
         public const string QuitEventName = "Local\\ClaudeLightQuit";
         public const string HelloEventName = "Local\\ClaudeLightHello";
         public const string MutexName = "Local\\ClaudeLightDesktopTray";
@@ -535,7 +536,11 @@ namespace ClaudeLight
         public bool Sounds = true;    // the soft chimes; pop-ups themselves are always silent
         public bool OnlyWhenUnfocused = true;
         public int MinSecondsForDonePopup = 3;
-        public int ScanIntervalMs = 1000;
+        public int ScanIntervalMs = 2000;
+        // A session often ends its turn for a few seconds while its helpers keep working, then picks up again;
+        // a pet only turns green after this many quiet seconds. Turning yellow or red is always immediate.
+        public int GreenAfterSeconds = 20;
+        public int FullWalkSeconds = 60;    // how often the whole window is walked again (the scans between read only the session list)
         public string[] ProcessNames = new string[] { "claude" };
         // Seen in Claude 6.28899 (2026-11-28): the composer's "Stop" / "Stop response" button while a reply is
         // being written, and " Running" at the end of a sidebar session row's name for every busy session.
@@ -548,8 +553,10 @@ namespace ClaudeLight
         public string[] DoneRows = new string[] { "Unread response" };
         public bool SessionPets = true;   // one extra pet per busy / waiting / finished session
         public bool MainPet = false;      // the overall pet; shown anyway while there are no session pets
+        public bool PulseWorking = false; // yellow pets fade bright to dark and back while their session works
+        public bool BlinkDone = false;    // green "done, unread" pets turn white for a moment every few seconds
 
-        const int CurrentVersion = 4;
+        const int CurrentVersion = 5;   // 5 = 1.2: scans every 2 s (was 1 s)
         int version = 0;
 
         public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeLight"); } }
@@ -569,6 +576,7 @@ namespace ClaudeLight
             {
                 if (!File.Exists(FilePath)) { s.version = CurrentVersion; s.Save(); return s; }
                 Dictionary<string, string[]> lists = new Dictionary<string, string[]>();
+                HashSet<string> seen = new HashSet<string>();
                 foreach (string raw in File.ReadAllLines(FilePath))
                 {
                     string line = raw.Trim();
@@ -576,6 +584,7 @@ namespace ClaudeLight
                     int eq = line.IndexOf('=');
                     if (eq < 0) continue;
                     string k = line.Substring(0, eq).Trim().ToLowerInvariant();
+                    seen.Add(k);
                     string v = line.Substring(eq + 1).Trim();
                     bool on = v == "1" || v.ToLowerInvariant() == "true" || v.ToLowerInvariant() == "yes";
                     int n;
@@ -585,10 +594,14 @@ namespace ClaudeLight
                         case "sounds": s.Sounds = on; break;
                         case "sessionpets": s.SessionPets = on; break;
                         case "mainpet": s.MainPet = on; break;
+                        case "pulseworking": s.PulseWorking = on; break;
+                        case "blinkdone": s.BlinkDone = on; break;
                         case "donerows": lists["dr"] = SplitList(v); break;
                         case "onlywhenunfocused": s.OnlyWhenUnfocused = on; break;
                         case "minsecondsfordonepopup": if (int.TryParse(v, out n)) s.MinSecondsForDonePopup = n; break;
                         case "scanintervalms": if (int.TryParse(v, out n) && n >= 250) s.ScanIntervalMs = n; break;
+                        case "greenafterseconds": if (int.TryParse(v, out n) && n >= 0) s.GreenAfterSeconds = n; break;
+                        case "fullwalkseconds": if (int.TryParse(v, out n) && n >= 15) s.FullWalkSeconds = n; break;
                         case "processnames": s.ProcessNames = SplitList(v); break;
                         case "settingsversion": int.TryParse(v, out s.version); break;
                         case "workingbuttons": lists["wb"] = SplitList(v); break;
@@ -606,8 +619,25 @@ namespace ClaudeLight
                     if (lists.TryGetValue("nb", out l)) s.NeedsButtons = l;
                     if (lists.TryGetValue("nr", out l)) s.NeedsRows = l;
                     if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
+                    // Write back any options this file doesn't list yet, so every option can be seen and edited.
+                    foreach (string key in new string[] { "pulseworking", "blinkdone", "greenafterseconds", "fullwalkseconds", "mainpet", "sessionpets" })
+                        if (!seen.Contains(key)) { s.Save(); break; }
                 }
-                else { s.version = CurrentVersion; s.Save(); }
+                else
+                {
+                    // Keep the lists from 1.1 (they match today's defaults); move the old 1 s default to 2 s.
+                    if (s.version == 4)
+                    {
+                        string[] l;
+                        if (lists.TryGetValue("wb", out l)) s.WorkingButtons = l;
+                        if (lists.TryGetValue("wr", out l)) s.WorkingRows = l;
+                        if (lists.TryGetValue("nb", out l)) s.NeedsButtons = l;
+                        if (lists.TryGetValue("nr", out l)) s.NeedsRows = l;
+                        if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
+                    }
+                    if (s.version < 5 && s.ScanIntervalMs == 1000) s.ScanIntervalMs = 2000;
+                    s.version = CurrentVersion; s.Save();
+                }
             }
             catch { }
             return s;
@@ -628,9 +658,13 @@ namespace ClaudeLight
                 sb.AppendLine("Sounds=" + (Sounds ? "1" : "0"));
                 sb.AppendLine("SessionPets=" + (SessionPets ? "1" : "0"));
                 sb.AppendLine("MainPet=" + (MainPet ? "1" : "0"));
+                sb.AppendLine("PulseWorking=" + (PulseWorking ? "1" : "0"));
+                sb.AppendLine("BlinkDone=" + (BlinkDone ? "1" : "0"));
                 sb.AppendLine("OnlyWhenUnfocused=" + (OnlyWhenUnfocused ? "1" : "0"));
                 sb.AppendLine("MinSecondsForDonePopup=" + MinSecondsForDonePopup);
                 sb.AppendLine("ScanIntervalMs=" + ScanIntervalMs);
+                sb.AppendLine("GreenAfterSeconds=" + GreenAfterSeconds);
+                sb.AppendLine("FullWalkSeconds=" + FullWalkSeconds);
                 sb.AppendLine("ProcessNames=" + string.Join("|", ProcessNames));
                 sb.AppendLine("WorkingButtons=" + string.Join("|", WorkingButtons));
                 sb.AppendLine("WorkingRows=" + string.Join("|", WorkingRows));
@@ -740,7 +774,21 @@ namespace ClaudeLight
             return info;
         }
 
-        static int wakeTries = 0;   // after 3 tries with no tree, accept the small tree (e.g. a sign-in screen)
+        // One button or link seen in Claude's window, from either reader.
+        class Item { public bool Row, Off, InList; public string Name; public List<int> Path; }
+
+        // How Claude's window is read (learned the hard way, Claude desktop 6.28899):
+        //  - UI Automation goes blind whenever Chromium switches to its "legacy window" mode, which it does on its
+        //    own, and even when it works it can take minutes on a long conversation. So it isn't used for scanning.
+        //  - MSAA works in both modes. A full walk of the window takes 0.4-3 s, so it only runs now and then and
+        //    remembers where the session list (and the message box) sit; the scans in between read just those parts.
+        static int usualRows = 0, shortScans = 0;
+        public static string LastSource = "";
+        static List<int> listPath, composerPath;           // child-index paths from the window to those two parts
+        static DateTime nextFullWalk = DateTime.MinValue, lastFullWalk = DateTime.MinValue;
+        static IAccessible cachedList;
+        static List<IAccessible> cachedRows;               // the session-row links themselves
+        static DateTime nextListWalk = DateTime.MinValue;
 
         public static ScanResult Scan(Settings s)
         {
@@ -753,34 +801,26 @@ namespace ClaudeLight
             res.Foreground = Native.GetForegroundWindow() == w.Hwnd;
             bool minimized = Native.IsIconic(w.Hwnd);
 
-            AutomationElement root = AutomationElement.FromHandle(w.Hwnd);
-            AutomationElementCollection found = FindButtonsAndRows(root);
-            if (found.Count < 12 && wakeTries < 3)
-            {
-                // Only the title bar is visible to UIA: Chromium hasn't built its tree (or switched it off
-                // after a quiet spell). Ask for it and keep the current color; it takes a second or two to build.
-                wakeTries++;
-                Wake(w.Hwnd);
-                res.State = "waking";
-                return res;
-            }
-            if (found.Count >= 12) wakeTries = 0;
+            string source;
+            List<Item> found = ReadSmart(w.Hwnd, s, out source);
+            int rows = CountSessionRows(found);
+            if (found.Count < 8) { res.State = "waking"; return res; }   // only the title bar: nothing to go on yet
+            if (source != LastSource) { Log.Write("scan: " + source); LastSource = source; }
+
+            // A read taken while Claude rebuilds its tree can be missing most rows. Don't act on it (that would
+            // turn busy pets green or drop them): keep the colors, and only accept a lower count once it repeats.
+            if (rows > 0 && usualRows >= 6 && rows < usualRows * 6 / 10 && ++shortScans < 4) { res.State = "waking"; return res; }
+            shortScans = 0;
+            if (rows > 0) usualRows = rows;
 
             res.Hwnd = w.Hwnd;
             bool needs = false, working = false;
             string needsWhat = "";
             Dictionary<string, SessionInfo> sessions = new Dictionary<string, SessionInfo>();
-            foreach (AutomationElement e in found)
+            foreach (Item e in found)
             {
-                string name;
-                bool offscreen, isRow;
-                try
-                {
-                    name = (e.Cached.Name ?? "").Trim();
-                    offscreen = e.Cached.IsOffscreen;
-                    isRow = e.Cached.ControlType == ControlType.Hyperlink;
-                }
-                catch { continue; }
+                string name = (e.Name ?? "").Trim();
+                bool offscreen = e.Off, isRow = e.Row;
                 if (name.Length == 0) continue;
                 if (isRow)
                 {
@@ -821,6 +861,12 @@ namespace ClaudeLight
         // session list can take a moment to be readable. A collapsed sidebar is opened first.
         public static void OpenSession(IntPtr hwnd, string row, string title)
         {
+            // Fast paths first: the remembered rows, then one MSAA search. UI Automation (below) can take a long
+            // time on a long conversation, so it's only the last resort.
+            if (OpenViaCachedRows(row, title)) { Log.Write("open: opened \"" + title + "\""); return; }
+            string r0 = row, t0 = title;
+            if (MsaaDefaultAction(hwnd, delegate (string n) { return n == r0 || n == t0 || n.StartsWith(t0 + " "); }, null))
+            { Log.Write("open: opened \"" + title + "\" (MSAA search)"); return; }
             DateTime until = DateTime.Now.AddSeconds(3);
             bool triedSidebar = false;
             int links = 0;
@@ -859,7 +905,21 @@ namespace ClaudeLight
                         ((InvokePattern)pat).Invoke();
                         Log.Write("open: opened Claude's sidebar first");
                     }
-                    else if (links == 0) Wake(hwnd);
+                    else if (links == 0)
+                    {
+                        // UI Automation can't see Claude's window right now: do the same through MSAA.
+                        string r = row, t = title;
+                        if (MsaaDefaultAction(hwnd, delegate (string n) { return n == r || n == t || n.StartsWith(t + " "); }, null))
+                        {
+                            Log.Write("open: opened \"" + title + "\" (MSAA)");
+                            return;
+                        }
+                        if (!triedSidebar && MsaaDefaultAction(hwnd, null, "Show sidebar"))
+                        {
+                            triedSidebar = true;
+                            Log.Write("open: opened Claude's sidebar first (MSAA)");
+                        }
+                    }
                 }
                 catch (Exception ex) { Log.Write("open: " + ex.GetType().Name + ": " + ex.Message); }
                 if (DateTime.Now > until) break;
@@ -868,54 +928,344 @@ namespace ClaudeLight
             Log.Write("open: couldn't find \"" + title + "\" in Claude's session list (" + links + " rows)");
         }
 
-        static AutomationElementCollection FindButtonsAndRows(AutomationElement root)
+        static int CountRows(List<Item> items) { int n = 0; foreach (Item i in items) if (i.Row) n++; return n; }
+
+        // Sidebar session rows only: links inside the session list. (Links inside a conversation don't count,
+        // so a full walk and a session-list read compare fairly.) Without a known list, every link counts.
+        static int CountSessionRows(List<Item> items)
         {
-            CacheRequest cr = new CacheRequest();
-            cr.Add(AutomationElement.NameProperty);
-            cr.Add(AutomationElement.IsOffscreenProperty);
-            cr.Add(AutomationElement.ControlTypeProperty);
-            cr.AutomationElementMode = AutomationElementMode.None;
-            using (cr.Activate())
+            int n = 0, any = 0;
+            foreach (Item i in items) { if (!i.Row) continue; any++; if (i.InList) n++; }
+            return listPath != null ? n : any;
+        }
+
+        static List<Item> ReadUia(IntPtr hwnd)
+        {
+            List<Item> items = new List<Item>();
+            try
             {
-                return root.FindAll(TreeScope.Descendants, new OrCondition(
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink)));
+                AutomationElement root = AutomationElement.FromHandle(hwnd);
+                CacheRequest cr = new CacheRequest();
+                cr.Add(AutomationElement.NameProperty);
+                cr.Add(AutomationElement.IsOffscreenProperty);
+                cr.Add(AutomationElement.ControlTypeProperty);
+                cr.AutomationElementMode = AutomationElementMode.None;
+                AutomationElementCollection all;
+                using (cr.Activate())
+                {
+                    all = root.FindAll(TreeScope.Descendants, new OrCondition(
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink)));
+                }
+                foreach (AutomationElement e in all)
+                {
+                    try
+                    {
+                        Item i = new Item();
+                        i.Name = e.Cached.Name; i.Off = e.Cached.IsOffscreen; i.Row = e.Cached.ControlType == ControlType.Hyperlink;
+                        items.Add(i);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return items;
+        }
+
+        // ---- MSAA ----
+        const int ROLE_LINK = 0x1E, ROLE_PUSHBUTTON = 0x2B, ROLE_TEXT = 0x29, ROLE_GRAPHIC = 0x28, ROLE_EDITTEXT = 0x2A;
+        const int STATE_INVISIBLE = 0x8000, STATE_OFFSCREEN = 0x10000;
+        [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object acc);
+        [DllImport("oleacc.dll")] static extern int AccessibleChildren([MarshalAs(UnmanagedType.Interface)] IAccessible acc, int start, int count,
+            [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.Struct, SizeParamIndex = 2)] object[] kids, out int got);
+
+        static IAccessible MsaaRoot(IntPtr hwnd)
+        {
+            Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+            object o;
+            if (AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out o) != 0) return null;   // OBJID_CLIENT
+            return o as IAccessible;
+        }
+
+        // Visits every link and button; "visit" returns false to stop early.
+        delegate bool MsaaVisit(IAccessible a, int role, string name, int state);
+        static void MsaaWalk(IAccessible acc, int depth, ref int budget, MsaaVisit visit, ref bool stop)
+        {
+            if (stop || depth > 60 || budget <= 0) return;
+            int count;
+            try { count = acc.accChildCount; } catch { return; }
+            if (count <= 0) return;
+            object[] kids = new object[count];
+            int got;
+            try { if (AccessibleChildren(acc, 0, count, kids, out got) != 0) return; } catch { return; }
+            for (int i = 0; i < got && budget > 0 && !stop; i++)
+            {
+                IAccessible a = kids[i] as IAccessible;
+                if (a == null) continue;
+                budget--;
+                int role = 0;
+                try { object r = a.get_accRole(0); if (r is int) role = (int)r; } catch { }
+                if (role == ROLE_LINK || role == ROLE_PUSHBUTTON)
+                {
+                    string name = null; int state = 0;
+                    try { name = a.get_accName(0); } catch { }
+                    try { object st = a.get_accState(0); if (st is int) state = (int)st; } catch { }
+                    if (!string.IsNullOrEmpty(name) && !visit(a, role, name, state)) { stop = true; return; }
+                    if (role == ROLE_LINK) continue;   // a link's children are just its text
+                }
+                if (role == ROLE_TEXT || role == ROLE_GRAPHIC || role == ROLE_EDITTEXT) continue;
+                MsaaWalk(a, depth + 1, ref budget, visit, ref stop);
             }
         }
 
-        // Walk part of the window's MSAA tree. Chromium takes the first walk as a sign that an
-        // accessibility client is running and turns on its full tree, which UIA can then read.
-        static readonly Guid IID_IAccessible = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
-        public static void Wake(IntPtr hwnd)
+        // Reads the remembered parts of the window, or walks all of it (and re-learns those parts) when it's time,
+        // when nothing is remembered yet, or when the remembered list no longer holds session rows.
+        static List<Item> ReadSmart(IntPtr hwnd, Settings s, out string source)
+        {
+            IAccessible root = null;
+            try { root = MsaaRoot(hwnd); } catch { }
+            if (root == null) { source = "no window access"; return new List<Item>(); }
+            if (listPath != null && DateTime.Now < nextFullWalk)
+            {
+                // Cheapest: ask the remembered session rows for their current names (that's where "Running" shows).
+                if (cachedRows != null && DateTime.Now < nextListWalk)
+                {
+                    List<Item> quick = ReadCachedRows();
+                    if (quick != null) { source = "reading Claude's session list"; return quick; }
+                }
+                // Every 10 s (or when a remembered row stopped answering) read the list's layout again, to pick up
+                // new, moved or removed sessions. Reuse the list object; find it from the top only if that fails.
+                List<IAccessible> links = new List<IAccessible>();
+                IAccessible list = cachedList ?? Navigate(root, listPath);
+                List<Item> items = list != null ? WalkItems(list, 1500, links) : new List<Item>();
+                if (CountSessionRows(items) == 0 && cachedList != null)
+                {
+                    cachedList = null;
+                    links.Clear();
+                    list = Navigate(root, listPath);
+                    items = list != null ? WalkItems(list, 1500, links) : new List<Item>();
+                }
+                if (list != null && CountSessionRows(items) > 0)
+                {
+                    cachedList = list;
+                    cachedRows = links;
+                    nextListWalk = DateTime.Now.AddSeconds(10);
+                    IAccessible comp = composerPath != null ? Navigate(root, composerPath) : null;
+                    if (comp != null)
+                    {
+                        List<Item> c = WalkItems(comp, 400, null);
+                        foreach (Item x in c) x.InList = false;
+                        items.AddRange(c);
+                    }
+                    source = "reading Claude's session list";
+                    return items;
+                }
+            }
+            // No session list known (e.g. the Chat tab is showing): a full walk is slow, so at most every 3 s.
+            if (listPath == null && (DateTime.Now - lastFullWalk).TotalSeconds < 3) { source = "waiting for the next full read"; return new List<Item>(); }
+            lastFullWalk = DateTime.Now;
+            nextFullWalk = DateTime.Now.AddSeconds(Math.Max(15, s.FullWalkSeconds));
+            cachedList = null;
+            cachedRows = null;
+            List<Item> all = LearnAndRead(root);
+            source = listPath != null ? "reading Claude's session list" : "reading Claude's whole window (no session list found)";
+            return all;
+        }
+
+        static IAccessible Navigate(IAccessible root, List<int> path)
+        {
+            IAccessible cur = root;
+            try
+            {
+                foreach (int idx in path)
+                {
+                    int count = cur.accChildCount;
+                    if (idx >= count) return null;
+                    object[] kids = new object[count];
+                    int got;
+                    if (AccessibleChildren(cur, 0, count, kids, out got) != 0 || idx >= got) return null;
+                    cur = kids[idx] as IAccessible;
+                    if (cur == null) return null;
+                }
+                return cur;
+            }
+            catch { return null; }
+        }
+
+        static List<Item> WalkItems(IAccessible start, int budget, List<IAccessible> links)
+        {
+            List<Item> items = new List<Item>();
+            bool stop = false;
+            MsaaWalk(start, 0, ref budget, delegate (IAccessible a, int role, string name, int state)
+            {
+                Item i = new Item();
+                i.Name = name; i.Row = role == ROLE_LINK; i.Off = (state & (STATE_OFFSCREEN | STATE_INVISIBLE)) != 0;
+                i.InList = true;   // only used for reads of the session list itself
+                items.Add(i);
+                if (links != null && role == ROLE_LINK) links.Add(a);
+                return true;
+            }, ref stop);
+            return items;
+        }
+
+        // One name read per remembered row. Returns null if any row stopped answering (the list was rebuilt).
+        static List<Item> ReadCachedRows()
+        {
+            List<Item> items = new List<Item>();
+            foreach (IAccessible a in cachedRows)
+            {
+                string n;
+                try { n = a.get_accName(0); } catch { return null; }
+                if (string.IsNullOrEmpty(n)) return null;
+                Item i = new Item(); i.Name = n; i.Row = true; i.InList = true;
+                items.Add(i);
+            }
+            if (items.Count == 0) return null;
+            Item marker = new Item(); marker.Name = "New session in (session list)"; marker.InList = true;   // the list is showing
+            items.Add(marker);
+            return items;
+        }
+
+        // Opens a session through the remembered rows: one name read per row, then a click on the match.
+        public static bool OpenViaCachedRows(string row, string title)
+        {
+            List<IAccessible> rows = cachedRows;
+            if (rows == null) return false;
+            foreach (IAccessible a in rows)
+            {
+                try
+                {
+                    string n = a.get_accName(0);
+                    if (n == row || n == title || (n != null && n.StartsWith(title + " ", StringComparison.Ordinal)))
+                    {
+                        a.accDoDefaultAction(0);
+                        return true;
+                    }
+                }
+                catch { return false; }
+            }
+            return false;
+        }
+
+        // Full walk that also remembers where things are: the session list is the closest shared parent of the
+        // sidebar's "New session in ..." buttons (one per group); the message-box area is the grandparent of its
+        // mic button ("Press and hold to record"), which sits next to Stop.
+        static List<Item> LearnAndRead(IAccessible root)
+        {
+            List<Item> items = new List<Item>();
+            List<List<int>> groupButtons = new List<List<int>>();
+            List<int> mic = null;
+            List<int> path = new List<int>();
+            int budget = 6000;
+            LearnWalk(root, path, 0, ref budget, items, groupButtons, ref mic);
+            listPath = null;
+            if (groupButtons.Count >= 2)
+            {
+                listPath = CommonPrefix(groupButtons);
+                foreach (Item i in items) i.InList = i.Path != null && StartsWith(i.Path, listPath);
+            }
+            composerPath = mic != null && mic.Count > 2 ? mic.GetRange(0, mic.Count - 2) : null;
+            return items;
+        }
+
+        static bool StartsWith(List<int> path, List<int> prefix)
+        {
+            if (path.Count < prefix.Count) return false;
+            for (int i = 0; i < prefix.Count; i++) if (path[i] != prefix[i]) return false;
+            return true;
+        }
+
+        static void LearnWalk(IAccessible acc, List<int> path, int depth, ref int budget, List<Item> items, List<List<int>> rowButtons, ref List<int> mic)
+        {
+            if (depth > 60 || budget <= 0) return;
+            int count;
+            try { count = acc.accChildCount; } catch { return; }
+            if (count <= 0) return;
+            object[] kids = new object[count];
+            int got;
+            try { if (AccessibleChildren(acc, 0, count, kids, out got) != 0) return; } catch { return; }
+            for (int i = 0; i < got && budget > 0; i++)
+            {
+                IAccessible a = kids[i] as IAccessible;
+                if (a == null) continue;
+                budget--;
+                path.Add(i);
+                int role = 0;
+                try { object r = a.get_accRole(0); if (r is int) role = (int)r; } catch { }
+                bool descend = !(role == ROLE_TEXT || role == ROLE_GRAPHIC || role == ROLE_EDITTEXT);
+                if (role == ROLE_LINK || role == ROLE_PUSHBUTTON)
+                {
+                    string name = null; int state = 0;
+                    try { name = a.get_accName(0); } catch { }
+                    try { object st = a.get_accState(0); if (st is int) state = (int)st; } catch { }
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        Item it = new Item();
+                        it.Name = name; it.Row = role == ROLE_LINK; it.Off = (state & (STATE_OFFSCREEN | STATE_INVISIBLE)) != 0;
+                        it.Path = new List<int>(path);
+                        items.Add(it);
+                        if (role == ROLE_PUSHBUTTON && name.StartsWith("New session in ", StringComparison.Ordinal)) rowButtons.Add(new List<int>(path));
+                        if (role == ROLE_PUSHBUTTON && mic == null && name.IndexOf("record", StringComparison.OrdinalIgnoreCase) >= 0) mic = new List<int>(path);
+                    }
+                    if (role == ROLE_LINK) descend = false;
+                }
+                if (descend) LearnWalk(a, path, depth + 1, ref budget, items, rowButtons, ref mic);
+                path.RemoveAt(path.Count - 1);
+            }
+        }
+
+        static List<int> CommonPrefix(List<List<int>> paths)
+        {
+            List<int> p = new List<int>(paths[0]);
+            foreach (List<int> q in paths)
+            {
+                int n = 0;
+                while (n < p.Count && n < q.Count && p[n] == q[n]) n++;
+                p.RemoveRange(n, p.Count - n);
+            }
+            return p;
+        }
+
+        static List<Item> ReadMsaa(IntPtr hwnd)
+        {
+            List<Item> items = new List<Item>();
+            try
+            {
+                IAccessible root = MsaaRoot(hwnd);
+                if (root == null) return items;
+                int budget = 6000; bool stop = false;
+                MsaaWalk(root, 0, ref budget, delegate (IAccessible a, int role, string name, int state)
+                {
+                    Item i = new Item();
+                    i.Name = name; i.Row = role == ROLE_LINK; i.Off = (state & (STATE_OFFSCREEN | STATE_INVISIBLE)) != 0;
+                    items.Add(i);
+                    return true;
+                }, ref stop);
+            }
+            catch (Exception ex) { Log.Write("scan: MSAA read failed: " + ex.Message); }
+            return items;
+        }
+
+        // Clicks a link or button through MSAA (used when UI Automation can't see Claude's window).
+        static bool MsaaDefaultAction(IntPtr hwnd, Predicate<string> linkMatch, string buttonName)
         {
             try
             {
-                Guid iid = IID_IAccessible;
-                object acc;
-                if (Native.AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out acc) != 0 || acc == null) return;   // OBJID_CLIENT
-                int budget = 400;
-                WakeWalk(acc, 0, ref budget);
+                IAccessible root = MsaaRoot(hwnd);
+                if (root == null) return false;
+                IAccessible hit = null;
+                int budget = 6000; bool stop = false;
+                MsaaWalk(root, 0, ref budget, delegate (IAccessible a, int role, string name, int state)
+                {
+                    if ((role == ROLE_LINK && linkMatch != null && linkMatch(name)) || (role == ROLE_PUSHBUTTON && buttonName != null && name == buttonName))
+                    { hit = a; return false; }
+                    return true;
+                }, ref stop);
+                if (hit == null) return false;
+                hit.accDoDefaultAction(0);
+                return true;
             }
-            catch { }
-        }
-
-        static void WakeWalk(object acc, int depth, ref int budget)
-        {
-            if (depth > 40 || budget <= 0) return;
-            int count = 0;
-            try { object c = acc.GetType().InvokeMember("accChildCount", System.Reflection.BindingFlags.GetProperty, null, acc, null); if (c is int) count = (int)c; }
-            catch { return; }
-            if (count <= 0) return;
-            if (count > 200) count = 200;
-            object[] kids = new object[count];
-            int got;
-            if (Native.AccessibleChildren(acc, 0, count, kids, out got) != 0) return;
-            for (int i = 0; i < got && budget > 0; i++)
-            {
-                budget--;
-                if (kids[i] == null || kids[i] is int) continue;
-                WakeWalk(kids[i], depth + 1, ref budget);
-            }
+            catch { return false; }
         }
 
         // Diagnostic: watch the Claude window for a while and write every button name it sees.
@@ -941,7 +1291,6 @@ namespace ClaudeLight
                         StringBuilder t = new StringBuilder(256);
                         Native.GetWindowText(w.Hwnd, t, 256);
                         windowTitle = t.ToString();
-                        if (passes == 0) { Wake(w.Hwnd); Thread.Sleep(400); }
                         AutomationElement root = AutomationElement.FromHandle(w.Hwnd);
                         CacheRequest cr = new CacheRequest();
                         cr.Add(AutomationElement.NameProperty);
@@ -950,16 +1299,23 @@ namespace ClaudeLight
                         cr.AutomationElementMode = AutomationElementMode.None;
                         AutomationElementCollection all;
                         using (cr.Activate()) { all = root.FindAll(TreeScope.Descendants, Condition.TrueCondition); }
+                        // Same three facts per element, from UI Automation or, when it sees nothing, from MSAA.
+                        List<string[]> elements = new List<string[]>();
                         foreach (AutomationElement e in all)
                         {
-                            string name, type; bool off;
                             try
                             {
-                                name = (e.Cached.Name ?? "").Trim();
-                                type = e.Cached.ControlType.ProgrammaticName.Replace("ControlType.", "");
-                                off = e.Cached.IsOffscreen;
+                                elements.Add(new string[] { (e.Cached.Name ?? "").Trim(),
+                                    e.Cached.ControlType.ProgrammaticName.Replace("ControlType.", ""), e.Cached.IsOffscreen ? "1" : "0" });
                             }
-                            catch { continue; }
+                            catch { }
+                        }
+                        if (all.Count < 20)
+                            foreach (Item i in ReadMsaa(w.Hwnd))
+                                elements.Add(new string[] { (i.Name ?? "").Trim(), i.Row ? "Hyperlink" : "Button", i.Off ? "1" : "0" });
+                        foreach (string[] el in elements)
+                        {
+                            string name = el[0], type = el[1]; bool off = el[2] == "1";
                             if (name.Length == 0) continue;
                             if (name.Length > 80) name = name.Substring(0, 77) + "...";
                             string key = "[" + type + "] " + name + (off ? "  (offscreen)" : "");
@@ -1013,7 +1369,8 @@ namespace ClaudeLight
         Dictionary<string, Icon> icons = new Dictionary<string, Icon>();
         string state = "off";
         DateTime workStart = DateTime.MinValue;
-        int readyStreak = 0;
+        DateTime overallQuietSince = DateTime.MinValue;
+        DateTime lastRowsSeen = DateTime.Now;   // last time Claude's session list could be read
         bool scanning = false;
         bool diagnosing = false;
         string lastError = "";
@@ -1035,11 +1392,22 @@ namespace ClaudeLight
             icons["ready"] = MakePet(Color.FromArgb(70, 196, 96), black, black);
             icons["working"] = MakePet(Color.FromArgb(255, 210, 0), black, black);
             icons["needs"] = MakePet(Color.FromArgb(232, 52, 52), black, black);
+            // Animation frames: the yellow pet at 30 brightness steps (one slow fade down and back up), and a white pet.
+            for (int f = 0; f < PulseFrames; f++)
+            {
+                double k = 0.7 + 0.3 * Math.Cos(2 * Math.PI * f / PulseFrames);   // 1.0 -> 0.4 -> 1.0 (stays visible)
+                pulse[f] = MakePet(Color.FromArgb((int)(255 * k), (int)(210 * k), 0), black, black);
+            }
+            whitePet = MakePet(white, black, black);
 
             tray = new NotifyIcon();
             tray.Icon = icons["off"];
             tray.Text = "Claude Light - Claude is off";
             tray.ContextMenuStrip = new ContextMenuStrip();
+            // Size the menu's tick/icon column for the display scaling (it defaults to 16 px, which squeezes the
+            // ticks into small boxes at 125% / 150%).
+            int menuIcon = Math.Max(16, SystemInformation.SmallIconSize.Width);
+            tray.ContextMenuStrip.ImageScalingSize = new Size(menuIcon, menuIcon);
             tray.ContextMenuStrip.Items.Add("Claude Light");
             tray.ContextMenuStrip.Opening += delegate (object o, System.ComponentModel.CancelEventArgs e) { BuildMenu(); e.Cancel = false; };
             tray.MouseUp += delegate (object o, MouseEventArgs e)
@@ -1070,6 +1438,48 @@ namespace ClaudeLight
             timer.Interval = settings.ScanIntervalMs;
             timer.Tick += delegate { Tick(); };
             timer.Start();
+
+            anim = new System.Windows.Forms.Timer();
+            anim.Interval = 100;
+            anim.Tick += delegate { Animate(); };
+            anim.Start();
+        }
+
+        // ---- Optional animations ---------------------------------------------------------------
+        // Pulse while working: yellow fades bright -> dark -> bright every 3 s.
+        // Blink when done: a green "done, unread" pet turns white for 0.3 s every 2.5 s, until you open the session.
+        const int PulseFrames = 30;
+        Icon[] pulse = new Icon[PulseFrames];
+        Icon whitePet;
+        System.Windows.Forms.Timer anim;
+        int animTick = 0;
+        bool animShown = false;
+
+        Icon IconFor(string st)
+        {
+            if (st == "working" && settings.PulseWorking) return pulse[animTick % PulseFrames];
+            if (st == "done" && settings.BlinkDone && animTick % 25 < 3) return whitePet;
+            Icon ic;
+            return icons.TryGetValue(st == "done" || st == "idle" ? "ready" : st, out ic) ? ic : icons["off"];
+        }
+
+        void Animate()
+        {
+            bool on = settings.PulseWorking || settings.BlinkDone;
+            if (!on && !animShown) return;   // nothing animating and nothing to put back
+            animShown = on;
+            animTick++;
+            foreach (SessionPet p in pets)
+            {
+                if (!p.Active || !p.Icon.Visible || p.State == "" || p.State == "off") continue;
+                Icon want = IconFor(p.State);
+                if (!ReferenceEquals(p.Icon.Icon, want)) p.Icon.Icon = want;
+            }
+            if (tray.Visible && (state == "working" || state == "ready" || state == "needs"))
+            {
+                Icon want = state == "working" && settings.PulseWorking ? pulse[animTick % PulseFrames] : icons[state];
+                if (!ReferenceEquals(tray.Icon, want)) tray.Icon = want;
+            }
         }
 
         // The pet, as a pixel grid: X = body, E = eye, . = empty. Only its color changes with Claude's state.
@@ -1198,17 +1608,17 @@ namespace ClaudeLight
             string next = r.State;
             if (next == "waking") return;   // keep the current color while Claude's tree is being built
             if (next == "off") SetPetsOff();
-            else if (r.SawRows) UpdatePets(r);
+            else if (r.SawRows) { UpdatePets(r); lastRowsSeen = DateTime.Now; }
             // With the Code tab's session list in view, the session pets give the alerts (naming the session).
             bool petsAlert = settings.SessionPets && r.SawRows;
 
-            // Debounce: the Stop button can blink off between steps, so require two "ready" scans in a row.
+            // The overall pet settles the same way as the session pets before turning green.
             if (next == "ready" && (state == "working" || state == "needs"))
             {
-                readyStreak++;
-                if (readyStreak < 2) return;
+                if (overallQuietSince == DateTime.MinValue) overallQuietSince = DateTime.Now;
+                if ((DateTime.Now - overallQuietSince).TotalSeconds < settings.GreenAfterSeconds) return;
             }
-            else readyStreak = 0;
+            overallQuietSince = DateTime.MinValue;
 
             if (next == state) { SetTip(next, r.Detail); return; }
             string prev = state;
@@ -1241,9 +1651,24 @@ namespace ClaudeLight
             public string Title = "", Row = "", State = "";
             public int Misses;
             public DateTime WorkStart = DateTime.MinValue;
+            public DateTime QuietSince = DateTime.MinValue;   // when it first looked done, while still yellow or red
         }
         List<SessionPet> pets = new List<SessionPet>();
         IntPtr claudeHwnd = IntPtr.Zero;
+
+        // Going from working / needs-you to done / idle waits for GreenAfterSeconds of quiet: sessions often pause
+        // between turns while their helpers keep going. Everything else changes at once.
+        static bool Calming(SessionPet p, string next)
+        {
+            return (p.State == "working" || p.State == "needs") && (next == "done" || next == "idle");
+        }
+        bool Settled(SessionPet p)
+        {
+            if (p.QuietSince == DateTime.MinValue) p.QuietSince = DateTime.Now;
+            if ((DateTime.Now - p.QuietSince).TotalSeconds < settings.GreenAfterSeconds) return false;
+            p.QuietSince = DateTime.MinValue;
+            return true;
+        }
 
         void UpdatePets(ScanResult r)
         {
@@ -1266,7 +1691,9 @@ namespace ClaudeLight
                     now.Remove(p.Title);
                     p.Misses = 0;
                     p.Row = si.Row;
-                    if (si.State != p.State) SetPetState(p, si.State, alertOk);
+                    if (si.State == p.State) p.QuietSince = DateTime.MinValue;
+                    else if (Calming(p, si.State)) { if (Settled(p)) SetPetState(p, si.State, alertOk); }
+                    else { p.QuietSince = DateTime.MinValue; SetPetState(p, si.State, alertOk); }
                 }
                 else if (++p.Misses >= 2)
                 {
@@ -1275,7 +1702,7 @@ namespace ClaudeLight
                         // The row has no status any more: it finished while you were looking at it, or you read it.
                         // Keep the pet, green, until the session runs again.
                         p.Misses = 0;
-                        if (p.State != "idle")
+                        if (p.State != "idle" && (!Calming(p, "idle") || Settled(p)))
                         {
                             if (p.State == "working") PetAlertDone(p, alertOk);
                             SetPetState(p, "idle", false);
@@ -1533,6 +1960,15 @@ namespace ClaudeLight
             head.Image = icons[state == "waking" ? "off" : state].ToBitmap();
             head.Enabled = false;
             m.Items.Add(head);
+            double unseen = (DateTime.Now - lastRowsSeen).TotalSeconds;
+            if (state != "off" && unseen > 60)
+            {
+                // Honest about stale colors, e.g. while Claude shows its Chat tab or is minimized.
+                ToolStripMenuItem stale = new ToolStripMenuItem("Can't see Claude's session list right now; colors are from " +
+                    (unseen < 3600 ? (int)(unseen / 60) + " min ago" : "over an hour ago"));
+                stale.Enabled = false;
+                m.Items.Add(stale);
+            }
             if (lastError.Length > 0)
             {
                 ToolStripMenuItem err = new ToolStripMenuItem("Last scan error: " + (lastError.Length > 60 ? lastError.Substring(0, 60) + "..." : lastError));
@@ -1542,7 +1978,7 @@ namespace ClaudeLight
 
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Check("Pop-up alerts", settings.Popups, delegate { settings.Popups = !settings.Popups; SaveSettings(); }));
-            ToolStripMenuItem sounds = new ToolStripMenuItem("Sounds");
+            ToolStripMenuItem sounds = new ToolStripMenuItem(settings.Sounds ? "Sounds: on" : "Sounds: off");
             sounds.DropDownItems.Add(Check("Play sounds", settings.Sounds, delegate
             {
                 settings.Sounds = !settings.Sounds; SaveSettings();
@@ -1554,10 +1990,11 @@ namespace ClaudeLight
             ToolStripMenuItem hearNeeds = new ToolStripMenuItem("Preview \"needs you\"");
             hearNeeds.Click += delegate { Chimes.PlayNeeds(); };
             sounds.DropDownItems.Add(hearNeeds);
-            sounds.Checked = settings.Sounds;
             m.Items.Add(sounds);
             m.Items.Add(Check("Only alert when Claude isn't the active window", settings.OnlyWhenUnfocused,
                 delegate { settings.OnlyWhenUnfocused = !settings.OnlyWhenUnfocused; SaveSettings(); }));
+            m.Items.Add(Check("Pulse while working", settings.PulseWorking, delegate { settings.PulseWorking = !settings.PulseWorking; SaveSettings(); }));
+            m.Items.Add(Check("Blink when done", settings.BlinkDone, delegate { settings.BlinkDone = !settings.BlinkDone; SaveSettings(); }));
 
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Check("One pet per session", settings.SessionPets, delegate { settings.SessionPets = !settings.SessionPets; SaveSettings(); if (!settings.SessionPets) HideAllPets(); else UpdateMainVisible(); }));
@@ -1597,6 +2034,11 @@ namespace ClaudeLight
             ToolStripMenuItem exit = new ToolStripMenuItem("Exit");
             exit.Click += delegate { Quit(); };
             m.Items.Add(exit);
+            foreach (ToolStripItem it in m.Items)
+            {
+                ToolStripMenuItem mi = it as ToolStripMenuItem;
+                if (mi != null && mi.DropDownItems.Count > 0) mi.DropDown.ImageScalingSize = m.ImageScalingSize;
+            }
         }
 
         bool quitting = false;
@@ -1605,6 +2047,7 @@ namespace ClaudeLight
             if (quitting) return;
             quitting = true;
             timer.Stop();
+            if (anim != null) anim.Stop();
             foreach (SessionPet p in pets) { p.Icon.Visible = false; p.Icon.Dispose(); }
             tray.Visible = false; tray.Dispose(); ExitThread();
         }

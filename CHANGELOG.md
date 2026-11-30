@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2 (2026-11-29)
+
+- Fixed: pets could freeze for hours (out of sync) after Claude restarted or switched how its window exposes itself to accessibility tools; Claude Light now reads the window in both modes and never stops trying
+- Fixed: pets turning green while a session was clearly still working; a session often pauses for a few seconds between steps while its helpers keep going, so pets now wait 20 seconds of quiet before turning green (yellow and red are still instant)
+- Half-finished reads of Claude's window (taken while it redraws) are ignored instead of turning pets green or removing them
+- The right-click menu says when Claude's session list can't be seen and how old the colors are
+- Much lower CPU use: about 1% of one core instead of 10-20%; it remembers Claude's session rows and only asks them for their status
+- Clicking a pet opens its session right away (it could take up to 20 seconds) and works in every window mode
+- New options, off by default: Pulse while working (yellow pets fade bright to dark and back) and Blink when done (green pets turn white for a moment until you open the session)
+- Menu fixes: ticks drawn properly at 125% / 150% display scaling, and the Sounds submenu shows "Sounds: on / off" instead of a confusing tick
+
 ## 1.1 (2026-11-28)
 
 - New sounds: a soft two-note chime for "done" and a brighter double chime for "needs you", instead of the stock Windows dings
