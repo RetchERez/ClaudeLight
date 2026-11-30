@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3 (2026-11-29)
+
+- Pets now change on time while Claude is minimized: Claude stops updating its window for accessibility tools when minimized, so Claude Light also reads Claude Code's session log files, which record the moment a reply starts or ends
+- A finished session turns green within a couple of seconds, about when Claude's own pop-up notification appears
+- A session that starts working while Claude is minimized (for example, woken by a helper session) turns yellow, and one waiting on a question turns red
+- New menu switch, on by default: Update while Claude is minimized (reads the session logs; only each entry's type and time and the session's name, never what was said)
+- Blink when done stops as soon as you look at that session in Claude
+
 ## 1.2 (2026-11-29)
 
 - Fixed: pets could freeze for hours (out of sync) after Claude restarted or switched how its window exposes itself to accessibility tools; Claude Light now reads the window in both modes and never stops trying

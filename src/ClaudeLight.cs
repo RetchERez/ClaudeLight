@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Light")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
-[assembly: AssemblyInformationalVersion("1.2")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyInformationalVersion("1.3")]
 
 namespace ClaudeLight
 {
     static class Program
     {
-        public const string Version = "1.2";
+        public const string Version = "1.3";
         public const string QuitEventName = "Local\\ClaudeLightQuit";
         public const string HelloEventName = "Local\\ClaudeLightHello";
         public const string MutexName = "Local\\ClaudeLightDesktopTray";
@@ -103,6 +103,190 @@ namespace ClaudeLight
                     File.AppendAllText(FilePath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + line + Environment.NewLine, Encoding.UTF8);
                 }
                 catch { }
+            }
+        }
+    }
+
+    // Each Claude Code session writes a log file (%USERPROFILE%\.claude\projects\<folder>\<session>.jsonl) as it goes:
+    // a line when a turn starts, for each step, and when the reply ends ("end_turn"). Unlike Claude's window, it
+    // keeps updating while Claude is minimized. Only each entry's type, time and the session's name are looked at.
+    static class Transcripts
+    {
+        public class Info { public string State; public DateTime WriteUtc; }   // State: working | ended | needs
+        class FileState { public long Len = -1; public DateTime WriteUtc; public string Title, State; }
+        static readonly Dictionary<string, FileState> files = new Dictionary<string, FileState>(StringComparer.OrdinalIgnoreCase);
+        static List<string> recent = new List<string>();
+        static DateTime nextListing = DateTime.MinValue;
+        static readonly System.Web.Script.Serialization.JavaScriptSerializer json =
+            new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+
+        static string Root { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects"); } }
+
+        // Session title -> what its log says now (the newest file wins if two share a title).
+        public static Dictionary<string, Info> Read()
+        {
+            Dictionary<string, Info> result = new Dictionary<string, Info>();
+            try
+            {
+                if (DateTime.Now >= nextListing)
+                {
+                    nextListing = DateTime.Now.AddSeconds(15);
+                    List<string> list = new List<string>();
+                    if (Directory.Exists(Root))
+                        foreach (string dir in Directory.GetDirectories(Root))
+                            foreach (string f in Directory.GetFiles(dir, "*.jsonl"))
+                                if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(f)).TotalHours < 12) list.Add(f);
+                    recent = list;
+                }
+                foreach (string path in recent)
+                {
+                    FileInfo fi = new FileInfo(path);
+                    if (!fi.Exists) continue;
+                    FileState fs;
+                    if (!files.TryGetValue(path, out fs)) { fs = new FileState(); files[path] = fs; }
+                    if (fi.Length != fs.Len || fi.LastWriteTimeUtc != fs.WriteUtc)
+                    {
+                        fs.Len = fi.Length; fs.WriteUtc = fi.LastWriteTimeUtc;
+                        Parse(path, fs);
+                    }
+                    if (fs.Title == null || fs.State == null) continue;
+                    Info prev;
+                    if (result.TryGetValue(fs.Title, out prev) && prev.WriteUtc >= fs.WriteUtc) continue;
+                    Info i = new Info(); i.State = fs.State; i.WriteUtc = fs.WriteUtc;
+                    result[fs.Title] = i;
+                }
+            }
+            catch (Exception ex) { Log.Write("logs: " + ex.GetType().Name + ": " + ex.Message); }
+            return result;
+        }
+
+        // Reads the end of the file and walks back to the newest line that says whether a turn is running,
+        // has ended, or is waiting on a question; the session's name comes from its newest "custom-title" line.
+        static void Parse(string path, FileState fs)
+        {
+            string tail = ReadTail(path, 1024 * 1024);
+            string[] lines = tail.Split('\n');
+            string state = null, title = null;
+            for (int i = lines.Length - 1; i >= 0 && (state == null || title == null); i--)
+            {
+                string line = lines[i];
+                if (line.Length < 2 || line[0] != '{') continue;
+                bool maybeTitle = title == null && line.IndexOf("\"custom-title\"", StringComparison.Ordinal) >= 0;
+                bool maybeState = state == null && (line.IndexOf("\"type\":\"assistant\"", StringComparison.Ordinal) >= 0
+                    || line.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) >= 0
+                    || line.IndexOf("stop_hook_summary", StringComparison.Ordinal) >= 0);
+                if (!maybeTitle && !maybeState) continue;
+                Dictionary<string, object> d;
+                try { d = json.DeserializeObject(line) as Dictionary<string, object>; } catch { continue; }
+                if (d == null) continue;
+                string type = Str(d, "type");
+                if (type == "custom-title") { if (title == null) title = Str(d, "customTitle"); continue; }
+                object side; if (d.TryGetValue("isSidechain", out side) && side is bool && (bool)side) continue;   // a helper agent's step
+                if (state == null) state = StateOf(type, d);
+            }
+            if (title == null && fs.Title == null) title = FindTitleInWholeFile(path);
+            if (title != null) fs.Title = title;
+            if (state != null) fs.State = state;
+        }
+
+        static string StateOf(string type, Dictionary<string, object> d)
+        {
+            if (type == "system") return Str(d, "subtype") == "stop_hook_summary" ? "ended" : null;
+            Dictionary<string, object> msg = d.ContainsKey("message") ? d["message"] as Dictionary<string, object> : null;
+            if (msg == null) return null;
+            if (type == "assistant")
+            {
+                string stop = Str(msg, "stop_reason");
+                if (stop == "end_turn") return "ended";
+                object[] content = msg.ContainsKey("content") ? msg["content"] as object[] : null;
+                if (content != null)
+                    foreach (object c in content)
+                    {
+                        Dictionary<string, object> part = c as Dictionary<string, object>;
+                        if (part != null && Str(part, "type") == "tool_use" && Str(part, "name") == "AskUserQuestion") return "needs";
+                    }
+                return "working";
+            }
+            if (type == "user")
+            {
+                object content = msg.ContainsKey("content") ? msg["content"] : null;
+                string text = content as string;
+                if (text == null && content is object[])
+                    foreach (object c in (object[])content)
+                    {
+                        Dictionary<string, object> part = c as Dictionary<string, object>;
+                        if (part != null && Str(part, "type") == "text") { text = Str(part, "text"); break; }
+                    }
+                if (text != null && text.StartsWith("[Request interrupted", StringComparison.Ordinal)) return "ended";
+                return "working";
+            }
+            return null;
+        }
+
+        static string Str(Dictionary<string, object> d, string key)
+        {
+            object v;
+            return d.TryGetValue(key, out v) ? v as string : null;
+        }
+
+        static string ReadTail(string path, int max)
+        {
+            using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                long start = Math.Max(0, f.Length - max);
+                f.Seek(start, SeekOrigin.Begin);
+                byte[] buf = new byte[f.Length - start];
+                int got = 0;
+                while (got < buf.Length) { int n = f.Read(buf, got, buf.Length - got); if (n <= 0) break; got += n; }
+                string s = Encoding.UTF8.GetString(buf, 0, got);
+                if (start > 0) { int nl = s.IndexOf('\n'); s = nl >= 0 ? s.Substring(nl + 1) : ""; }   // drop the cut-off first line
+                return s;
+            }
+        }
+
+        static string FindTitleInWholeFile(string path)
+        {
+            string found = null;
+            try
+            {
+                using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (StreamReader r = new StreamReader(f, Encoding.UTF8))
+                {
+                    string line;
+                    while ((line = r.ReadLine()) != null)
+                        if (line.IndexOf("\"custom-title\"", StringComparison.Ordinal) >= 0)
+                        {
+                            try { Dictionary<string, object> d = json.DeserializeObject(line) as Dictionary<string, object>; if (d != null) found = Str(d, "customTitle") ?? found; } catch { }
+                        }
+                }
+            }
+            catch { }
+            return found;
+        }
+
+        // Applies the logs to the sessions read from Claude's sidebar (title -> state).
+        public static void Merge(Dictionary<string, SessionInfo> sessions, List<string> rowNames)
+        {
+            Dictionary<string, Info> logs = Read();
+            foreach (KeyValuePair<string, Info> kv in logs)
+            {
+                string title = kv.Key; Info info = kv.Value;
+                string row = null;
+                foreach (string n in rowNames) if (n == title || n.StartsWith(title + " ", StringComparison.Ordinal)) { row = n; break; }
+                if (row == null) continue;   // not in Claude's session list
+                SessionInfo si;
+                sessions.TryGetValue(title, out si);
+                if (si != null && si.State == "needs") continue;   // Claude's own red (approval prompts) always wins
+                if (info.State == "ended")
+                {
+                    if (si != null && si.State == "working") sessions.Remove(title);   // the reply is done: green now
+                }
+                else if (info.State == "needs" || (info.State == "working" && (DateTime.UtcNow - info.WriteUtc).TotalSeconds < 90))
+                {
+                    // A turn running per a fresh log (e.g. woken by a helper session while Claude is minimized).
+                    if (si == null) { si = new SessionInfo(); si.Title = title; si.Row = row; sessions[title] = si; }
+                    si.State = info.State;
+                }
             }
         }
     }
@@ -556,6 +740,7 @@ namespace ClaudeLight
         public bool MainPet = false;      // the overall pet; shown anyway while there are no session pets
         public bool PulseWorking = true;  // yellow pets fade bright to dark and back while their session works
         public bool BlinkDone = true;     // green "done, unread" pets turn white for a moment every few seconds
+        public bool ReadSessionLogs = true; // also read Claude Code's session log files, which keep updating while Claude is minimized
 
         const int CurrentVersion = 7;   // 5 = scans every 2 s (was 1 s); 7 = green right away (early 1.2 builds waited 20 / 8 s)
         int version = 0;
@@ -597,6 +782,7 @@ namespace ClaudeLight
                         case "mainpet": s.MainPet = on; break;
                         case "pulseworking": s.PulseWorking = on; break;
                         case "blinkdone": s.BlinkDone = on; break;
+                        case "readsessionlogs": s.ReadSessionLogs = on; break;
                         case "donerows": lists["dr"] = SplitList(v); break;
                         case "onlywhenunfocused": s.OnlyWhenUnfocused = on; break;
                         case "minsecondsfordonepopup": if (int.TryParse(v, out n)) s.MinSecondsForDonePopup = n; break;
@@ -621,7 +807,7 @@ namespace ClaudeLight
                     if (lists.TryGetValue("nr", out l)) s.NeedsRows = l;
                     if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
                     // Write back any options this file doesn't list yet, so every option can be seen and edited.
-                    foreach (string key in new string[] { "pulseworking", "blinkdone", "greenafterseconds", "fullwalkseconds", "mainpet", "sessionpets" })
+                    foreach (string key in new string[] { "pulseworking", "blinkdone", "readsessionlogs", "greenafterseconds", "fullwalkseconds", "mainpet", "sessionpets" })
                         if (!seen.Contains(key)) { s.Save(); break; }
                 }
                 else
@@ -662,6 +848,7 @@ namespace ClaudeLight
                 sb.AppendLine("MainPet=" + (MainPet ? "1" : "0"));
                 sb.AppendLine("PulseWorking=" + (PulseWorking ? "1" : "0"));
                 sb.AppendLine("BlinkDone=" + (BlinkDone ? "1" : "0"));
+                sb.AppendLine("ReadSessionLogs=" + (ReadSessionLogs ? "1" : "0"));
                 sb.AppendLine("OnlyWhenUnfocused=" + (OnlyWhenUnfocused ? "1" : "0"));
                 sb.AppendLine("MinSecondsForDonePopup=" + MinSecondsForDonePopup);
                 sb.AppendLine("ScanIntervalMs=" + ScanIntervalMs);
@@ -835,7 +1022,7 @@ namespace ClaudeLight
             if (rows > 0) usualRows = rows;
 
             res.Hwnd = w.Hwnd;
-            bool needs = false, working = false;
+            bool needsBtn = false, workingBtn = false;
             string needsWhat = "";
             Dictionary<string, SessionInfo> sessions = new Dictionary<string, SessionInfo>();
             foreach (Item e in found)
@@ -855,8 +1042,6 @@ namespace ClaudeLight
                     SessionInfo si = new SessionInfo();
                     si.Row = name; si.Title = Settings.RowTitle(name, pats); si.State = st;
                     if (!sessions.ContainsKey(si.Title)) sessions[si.Title] = si;   // a session can be listed twice (pinned + group)
-                    if (st == "needs") { needs = true; if (needsWhat.Length == 0) needsWhat = si.Title; }
-                    else if (st == "working") working = true;
                     continue;
                 }
                 // The Code tab's session list is showing (its group headers have these buttons). Without it,
@@ -864,14 +1049,25 @@ namespace ClaudeLight
                 if (name.StartsWith("New session in ", StringComparison.OrdinalIgnoreCase) || name.StartsWith("Group and sort", StringComparison.OrdinalIgnoreCase))
                     res.SawRows = true;
                 if (offscreen && !minimized) continue;
-                if (Settings.Matches(name, s.NeedsButtons)) { needs = true; if (needsWhat.Length == 0) needsWhat = name; }
-                else if (Settings.Matches(name, s.WorkingButtons)) working = true;
+                if (Settings.Matches(name, s.NeedsButtons)) { needsBtn = true; if (needsWhat.Length == 0) needsWhat = name; }
+                else if (Settings.Matches(name, s.WorkingButtons)) workingBtn = true;
             }
-            res.Sessions.AddRange(sessions.Values);
             if (sessions.Count > 0) res.SawRows = true;
+
+            // Claude stops updating its window for accessibility tools while it's minimized, so the sidebar can
+            // keep saying "Running" long after a reply ended. Each session's log file on disk is written the moment
+            // a turn starts or ends, so where the two disagree, the log decides (Claude's red still wins).
+            if (s.ReadSessionLogs && res.SawRows) Transcripts.Merge(sessions, res.RowNames);
+            res.Sessions.AddRange(sessions.Values);
+
+            bool needs = needsBtn, working = !res.SawRows && workingBtn;   // with the session list in view, sessions decide
             int busy = 0;
             string firstBusy = "";
-            foreach (SessionInfo si in res.Sessions) if (si.State == "working") { busy++; if (firstBusy.Length == 0) firstBusy = si.Title; }
+            foreach (SessionInfo si in res.Sessions)
+            {
+                if (si.State == "needs") { needs = true; if (needsWhat.Length == 0) needsWhat = si.Title; }
+                else if (si.State == "working") { working = true; busy++; if (firstBusy.Length == 0) firstBusy = si.Title; }
+            }
             if (needs) { res.State = "needs"; res.Detail = needsWhat; }
             else if (working) { res.State = "working"; res.Detail = busy > 1 ? busy + " sessions" : firstBusy; }
             return res;
@@ -2046,6 +2242,8 @@ namespace ClaudeLight
                 delegate { settings.OnlyWhenUnfocused = !settings.OnlyWhenUnfocused; SaveSettings(); }));
             m.Items.Add(Check("Pulse while working", settings.PulseWorking, delegate { settings.PulseWorking = !settings.PulseWorking; SaveSettings(); }));
             m.Items.Add(Check("Blink when done", settings.BlinkDone, delegate { settings.BlinkDone = !settings.BlinkDone; SaveSettings(); }));
+            m.Items.Add(Check("Update while Claude is minimized (reads session logs)", settings.ReadSessionLogs,
+                delegate { settings.ReadSessionLogs = !settings.ReadSessionLogs; SaveSettings(); }));
 
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Check("One pet per session", settings.SessionPets, delegate { settings.SessionPets = !settings.SessionPets; SaveSettings(); if (!settings.SessionPets) HideAllPets(); else UpdateMainVisible(); }));

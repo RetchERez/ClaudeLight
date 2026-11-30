@@ -52,10 +52,14 @@ Tested on Windows 10 22H2 with Claude desktop 6.28899. Windows 11 should work th
 
 ## How it works
 
-The Claude desktop app has no plugin or status API, so Claude Light reads the Claude window the same way a screen reader does, through Windows UI Automation. About once a second it looks at the session list in Claude's sidebar, where each session shows a status such as "Running", "Awaiting input" or "Unread response", and at buttons like Stop, Allow and Skip.
+The Claude desktop app has no plugin or status API, so Claude Light uses two sources, both on your PC:
+
+1. **Claude's window**, read the same way a screen reader does (Windows accessibility). Every couple of seconds it looks at the session list in Claude's sidebar, where each session shows a status such as "Running", "Awaiting input" or "Unread response"
+2. **Claude Code's session logs**: each session writes a log file in `%USERPROFILE%\.claude\projects` as it works, with an entry the moment a reply starts or ends. Claude stops updating its window for accessibility tools while it's minimized, but the logs keep going, so pets still change on time; they turn green within a couple of seconds of a reply finishing, about when Claude's own pop-up notification appears
 
 - Everything stays on your PC; it makes no network connections and sends nothing anywhere
-- It only reads the names of buttons and sidebar entries, not your messages; the optional Troubleshooting scan also lists on-screen text that mentions words like Stop or Allow, and saves it only to your Desktop
+- From Claude's window it only reads the names of buttons and sidebar entries; from the session logs it only reads each entry's type and time and the session's name, never what was said; it stores none of it (the optional Troubleshooting scan also lists on-screen text that mentions words like Stop or Allow, and saves it only to your Desktop)
+- You can turn the session logs off (right-click > **Update while Claude is minimized**); pets then follow Claude's window only
 - It never clicks anything in Claude, except opening a session when you click its pet
 
 ## Options
@@ -66,6 +70,7 @@ Right-click any pet:
 - **Sounds**: a soft two-note chime when a session is done and a brighter double chime when one needs you; preview both or turn them off from the menu
 - **Pulse while working** (on by default): yellow pets slowly fade bright to dark and back while their session works
 - **Blink when done** (on by default): after a session finishes, its green pet turns white for a moment every few seconds until you look at that session in Claude (or click the pet), like an unread message
+- **Update while Claude is minimized** (on by default): also reads Claude Code's session logs, so pets change on time even while Claude is minimized (see How it works)
 - **One pet per session**: turn off to get a single pet for everything instead
 - **Show overall pet**: an extra pet that sums up all sessions
 - **Remove finished (green) pets**
