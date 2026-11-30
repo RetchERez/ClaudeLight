@@ -863,7 +863,7 @@ namespace ClaudeLight
                     {
                         case "popups": s.Popups = on; break;
                         case "sounds": s.Sounds = on; break;
-                        case "sessionpets": s.SessionPets = on; break;
+                        case "sessionpets": break;   // always one pet per session now (old option ignored)
                         case "mainpet": s.MainPet = on; break;
                         case "pulseworking": s.PulseWorking = on; break;
                         case "blinkdone": s.BlinkDone = on; break;
@@ -2405,7 +2405,6 @@ namespace ClaudeLight
                 delegate { settings.ReadSessionLogs = !settings.ReadSessionLogs; SaveSettings(); }));
 
             m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(Check("One pet per session", settings.SessionPets, delegate { settings.SessionPets = !settings.SessionPets; SaveSettings(); if (!settings.SessionPets) HideAllPets(); else UpdateMainVisible(); }));
             m.Items.Add(Check("Show overall pet", settings.MainPet, delegate { settings.MainPet = !settings.MainPet; SaveSettings(); UpdateMainVisible(); }));
             ToolStripMenuItem clear = new ToolStripMenuItem("Remove finished (green) pets");
             clear.Enabled = done > 0;

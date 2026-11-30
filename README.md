@@ -82,7 +82,6 @@ Right-click any pet:
 - **Pulse while working** (on by default): pets slowly fade bright to dark and back while anything in their session is running (the reply, or agents and background jobs)
 - **Blink when done** (on by default): after a session finishes, its green pet turns white for a moment every few seconds until you look at that session in Claude (or click the pet), like an unread message
 - **Update while Claude is minimized** (on by default): also reads Claude Code's session logs, so pets change on time even while Claude is minimized (see How it works)
-- **One pet per session**: turn off to get a single pet for everything instead
 - **Show overall pet**: an extra pet that sums up all sessions
 - **Remove finished (green) pets**
 - **Troubleshooting**: scan Claude's buttons, open the settings file, open the log file (each pet's color changes and clicks)
