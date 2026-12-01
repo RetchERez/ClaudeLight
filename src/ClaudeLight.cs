@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Light")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("1.6.0.0")]
-[assembly: AssemblyFileVersion("1.6.0.0")]
-[assembly: AssemblyInformationalVersion("1.6")]
+[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyFileVersion("1.7.0.0")]
+[assembly: AssemblyInformationalVersion("1.7")]
 
 namespace ClaudeLight
 {
     static class Program
     {
-        public const string Version = "1.6";
+        public const string Version = "1.7";
         public const string QuitEventName = "Local\\ClaudeLightQuit";
         public const string HelloEventName = "Local\\ClaudeLightHello";
         public const string MutexName = "Local\\ClaudeLightDesktopTray";
@@ -118,6 +118,7 @@ namespace ClaudeLight
         class FileState
         {
             public long Len = -1; public DateTime WriteUtc; public string Title, State;
+            public bool Asks;   // the turn ended with a question for you (one Claude could go on without)
             public long Offset;   // how far the background scan has read
             public Dictionary<string, DateTime> Started = new Dictionary<string, DateTime>();
             public Dictionary<string, DateTime> Finished = new Dictionary<string, DateTime>();   // id -> when it last reported back
@@ -164,6 +165,8 @@ namespace ClaudeLight
                     Info prev;
                     if (result.TryGetValue(fs.Title, out prev) && prev.WriteUtc >= fs.WriteUtc) continue;
                     Info i = new Info(); i.State = fs.State; i.WriteUtc = fs.WriteUtc; i.Background = Pending(fs);
+                    // Still going and asking you something: that needs you (red, pulsing while the work runs).
+                    if (i.State == "ended" && fs.Asks && i.Background > 0) i.State = "needs";
                     result[fs.Title] = i;
                 }
             }
@@ -198,7 +201,9 @@ namespace ClaudeLight
             }
             // A reply that ended with a *blocking* question (Claude can't go on without your answer) still needs you,
             // even after Claude's sidebar stops saying "Awaiting input" because you looked at it.
-            if (state == "ended" && stateLine > 0 && EndedWithBlockingAsk(lines, stateLine)) state = "needs";
+            int ask = state == "ended" && stateLine > 0 ? EndedWithAsk(lines, stateLine) : 0;
+            if (ask == 2) state = "needs";
+            if (state != null) fs.Asks = ask == 1;
             if (title == null && fs.Title == null) title = FindTitleInWholeFile(path);
             if (title != null && fs.Title != null && title != fs.Title)
                 lock (renames) renames[fs.Title] = title;   // renamed: its pet keeps going under the new name
@@ -206,15 +211,17 @@ namespace ClaudeLight
             if (state != null) fs.State = state;
         }
 
-        // Within the turn that just ended (back to your last message), was there a wrap-up with "blocked": true?
-        static bool EndedWithBlockingAsk(string[] lines, int from)
+        // Within the turn that just ended (back to your last message), did a wrap-up ask you something?
+        // 0 = no question, 1 = a question, 2 = a blocking question ("blocked": true).
+        static int EndedWithAsk(string[] lines, int from)
         {
             for (int i = from - 1, seen = 0; i >= 0 && seen < 400; i--, seen++)
             {
                 string line = lines[i];
                 if (line.Length < 2 || line[0] != '{') continue;
-                bool userPrompt = line.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) >= 0 && line.IndexOf("tool_result", StringComparison.Ordinal) < 0;
-                if (userPrompt) return false;   // reached your message: no blocking question in this turn
+                bool userPrompt = line.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) >= 0 && line.IndexOf("tool_result", StringComparison.Ordinal) < 0
+                    && !IsNotice(line);   // agents and jobs reporting back aren't your answer
+                if (userPrompt) return 0;   // reached your message: no question in this turn
                 if (line.IndexOf("mcp__ccd_turn__wrap_up", StringComparison.Ordinal) < 0) continue;
                 try
                 {
@@ -227,14 +234,26 @@ namespace ClaudeLight
                         Dictionary<string, object> part = c as Dictionary<string, object>;
                         if (part == null || Str(part, "name") != "mcp__ccd_turn__wrap_up") continue;
                         Dictionary<string, object> input = part.ContainsKey("input") ? part["input"] as Dictionary<string, object> : null;
+                        if (input == null) return 0;
                         object b;
-                        if (input != null && input.TryGetValue("blocked", out b) && b is bool) return (bool)b;
-                        return false;
+                        if (input.TryGetValue("blocked", out b) && b is bool && (bool)b) return 2;
+                        string q = Str(input, "ask");
+                        return string.IsNullOrEmpty(q) ? 0 : 1;
                     }
                 }
                 catch { }
             }
-            return false;
+            return 0;
+        }
+
+        // Messages the app adds on its own (agents and jobs reporting back, messages from other sessions).
+        static bool IsNotice(string line)
+        {
+            return line.IndexOf("\"content\":\"<task-notification>", StringComparison.Ordinal) >= 0
+                || line.IndexOf("\"content\":\"<agent-message", StringComparison.Ordinal) >= 0
+                || line.IndexOf("\"content\":\"<side-sessions-event", StringComparison.Ordinal) >= 0
+                || line.IndexOf("\"content\":\"[SYSTEM NOTIFICATION", StringComparison.Ordinal) >= 0
+                || line.IndexOf("\"isMeta\":true", StringComparison.Ordinal) >= 0;
         }
 
         // Old title -> new title, for sessions renamed since the last time the tray asked.

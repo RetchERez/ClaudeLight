@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7 (2026-11-30)
+
+- A session that asks you something while its agents or background jobs are still running turns red, pulsing until the work finishes (before, it stayed yellow until everything was done)
+- Fixed: agents and jobs reporting back after a question no longer count as your answer
+
 ## 1.6 (2026-11-30)
 
 - New option, off by default: Sort pets by color, so they always line up red, yellow, green from left to right and finished sessions move to the right; the pets keep their spots on the taskbar and swap sessions, so nothing jumps around
