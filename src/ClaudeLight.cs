@@ -120,7 +120,7 @@ namespace ClaudeLight
             public long Len = -1; public DateTime WriteUtc; public string Title, State;
             public long Offset;   // how far the background scan has read
             public Dictionary<string, DateTime> Started = new Dictionary<string, DateTime>();
-            public HashSet<string> Finished = new HashSet<string>();
+            public Dictionary<string, DateTime> Finished = new Dictionary<string, DateTime>();   // id -> when it last reported back
             public Dictionary<string, DateTime> Expires = new Dictionary<string, DateTime>();   // monitors stop on their own
         }
         static readonly Dictionary<string, FileState> files = new Dictionary<string, FileState>(StringComparer.OrdinalIgnoreCase);
@@ -334,6 +334,9 @@ namespace ClaudeLight
             "<task-notification>(.*?)(?:</task-notification>|$)");
         static readonly System.Text.RegularExpressions.Regex rxTaskId = new System.Text.RegularExpressions.Regex(
             "<task-id>([A-Za-z0-9_-]+)</task-id>");
+        // A message to an agent that already finished wakes it up again.
+        static readonly System.Text.RegularExpressions.Regex rxResume = new System.Text.RegularExpressions.Regex(
+            "\\\\\"message\\\\\":\\\\\"(?:Resuming agent |Message queued for delivery to )([A-Za-z0-9_-]+)");
         static readonly System.Text.RegularExpressions.Regex rxStopped = new System.Text.RegularExpressions.Regex(
             "Successfully stopped task: ([A-Za-z0-9_-]+)");
         static readonly System.Text.RegularExpressions.Regex rxTime = new System.Text.RegularExpressions.Regex(
@@ -360,17 +363,22 @@ namespace ClaudeLight
                         bool launch = line.IndexOf("in background with ID: ", StringComparison.Ordinal) >= 0
                             || line.IndexOf("moved to the background (ID: ", StringComparison.Ordinal) >= 0
                             || line.IndexOf("Async agent launched successfully", StringComparison.Ordinal) >= 0
-                            || line.IndexOf("Monitor started (task ", StringComparison.Ordinal) >= 0;
+                            || line.IndexOf("Monitor started (task ", StringComparison.Ordinal) >= 0
+                            || line.IndexOf("Resuming agent ", StringComparison.Ordinal) >= 0
+                            || line.IndexOf("Message queued for delivery to ", StringComparison.Ordinal) >= 0;
                         bool done = line.IndexOf("<task-id>", StringComparison.Ordinal) >= 0 || line.IndexOf("stopped task: ", StringComparison.Ordinal) >= 0;
                         if (!launch && !done) continue;
-                        DateTime when = DateTime.UtcNow;
+                        // Only dated entries count: some entries (like "api-request-blob") are undated copies of the
+                        // whole conversation, and every old launch in them would look new.
                         System.Text.RegularExpressions.Match t = rxTime.Match(line);
-                        DateTime parsed;
-                        if (t.Success && DateTime.TryParse(t.Groups[1].Value, null, System.Globalization.DateTimeStyles.AdjustToUniversal, out parsed)) when = parsed;
+                        DateTime when;
+                        if (!t.Success || !DateTime.TryParse(t.Groups[1].Value, null, System.Globalization.DateTimeStyles.AdjustToUniversal, out when)) continue;
                         if (launch)
                         {
                             foreach (System.Text.RegularExpressions.Match m in rxCommand.Matches(line)) fs.Started[m.Groups[1].Value] = when;
                             foreach (System.Text.RegularExpressions.Match m in rxAgent.Matches(line)) fs.Started[m.Groups[1].Value] = when;
+                            foreach (System.Text.RegularExpressions.Match m in rxResume.Matches(line))
+                                if (fs.Started.ContainsKey(m.Groups[1].Value)) fs.Started[m.Groups[1].Value] = when;   // only agents it started
                             foreach (System.Text.RegularExpressions.Match m in rxMonitor.Matches(line))
                             {
                                 fs.Started[m.Groups[1].Value] = when;
@@ -385,10 +393,12 @@ namespace ClaudeLight
                         if (done)
                         {
                             foreach (System.Text.RegularExpressions.Match note in rxNote.Matches(line))
-                                if (note.Groups[1].Value.IndexOf("<status>", StringComparison.Ordinal) >= 0)
+                                // An agent that stopped while its own background work runs isn't finished either.
+                                if (note.Groups[1].Value.IndexOf("<status>", StringComparison.Ordinal) >= 0
+                                    && note.Groups[1].Value.IndexOf("waiting on its own background work", StringComparison.Ordinal) < 0)
                                     foreach (System.Text.RegularExpressions.Match m in rxTaskId.Matches(note.Groups[1].Value))
-                                        fs.Finished.Add(m.Groups[1].Value);
-                            foreach (System.Text.RegularExpressions.Match m in rxStopped.Matches(line)) fs.Finished.Add(m.Groups[1].Value);
+                                        fs.Finished[m.Groups[1].Value] = when;
+                            foreach (System.Text.RegularExpressions.Match m in rxStopped.Matches(line)) fs.Finished[m.Groups[1].Value] = when;
                         }
                     }
                 }
@@ -404,7 +414,9 @@ namespace ClaudeLight
             {
                 DateTime until;
                 if (fs.Expires.TryGetValue(kv.Key, out until) && DateTime.UtcNow > until) continue;   // the watch ran out
-                if (!fs.Finished.Contains(kv.Key) && (DateTime.UtcNow - kv.Value).TotalHours < 6) n++;
+                DateTime done;
+                bool finished = fs.Finished.TryGetValue(kv.Key, out done) && done >= kv.Value;   // reported back after its last start
+                if (!finished && (DateTime.UtcNow - kv.Value).TotalHours < 6) n++;
             }
             return n;
         }

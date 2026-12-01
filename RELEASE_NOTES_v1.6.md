@@ -1,4 +1,4 @@
-Pets can sort themselves by color, sessions watching a Monitor stay yellow, and renamed sessions no longer get a second pet.
+Pets can sort themselves by color, sessions with Monitors or busy agents stay yellow, and renamed sessions no longer get a second pet.
 
 ![Claude Light pets](https://raw.githubusercontent.com/RetchERez/ClaudeLight/v1.6/assets/taskbar.png)
 
@@ -7,6 +7,7 @@ Pets can sort themselves by color, sessions watching a Monitor stay yellow, and 
 - New option, off by default: **Sort pets by color** (right-click a pet); pets always line up red, yellow, green from left to right, so finished sessions move to the right; the pets keep their spots on the taskbar and swap sessions, so nothing jumps around
 - Fixed: renaming a session could leave a second pet for it
 - Fixed: a session watching something with a Monitor (for example a log) turned green while the watch was still running; it now stays yellow until the watch ends or runs out
+- Fixed: a session turned green while an agent was waiting on its own background work, or after an agent was woken up again by a message
 
 ## Privacy
 
