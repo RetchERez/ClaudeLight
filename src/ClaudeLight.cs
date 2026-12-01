@@ -118,7 +118,7 @@ namespace ClaudeLight
         class FileState
         {
             public long Len = -1; public DateTime WriteUtc; public string Title, State;
-            public bool Asks;   // the turn ended with a question for you (one Claude could go on without)
+            public bool Asks;   // the turn ended with a question for you
             public long Offset;   // how far the background scan has read
             public Dictionary<string, DateTime> Started = new Dictionary<string, DateTime>();
             public Dictionary<string, DateTime> Finished = new Dictionary<string, DateTime>();   // id -> when it last reported back
@@ -202,7 +202,7 @@ namespace ClaudeLight
             // A reply that ended with a *blocking* question (Claude can't go on without your answer) still needs you,
             // even after Claude's sidebar stops saying "Awaiting input" because you looked at it.
             int ask = state == "ended" && stateLine > 0 ? EndedWithAsk(lines, stateLine) : 0;
-            if (ask == 2) state = "needs";
+            if (ask > 0) state = "needs";   // a question waits for your answer: red until you reply
             if (state != null) fs.Asks = ask == 1;
             if (title == null && fs.Title == null) title = FindTitleInWholeFile(path);
             if (title != null && fs.Title != null && title != fs.Title)

@@ -1,10 +1,10 @@
-A question asked while work is still running now shows as pulsing red.
+A session waiting for your answer is red, even when it has finished its reply.
 
 ![Claude Light pets](https://raw.githubusercontent.com/RetchERez/ClaudeLight/v1.7/assets/taskbar.png)
 
 ## What's new in 1.7
 
-- A session that asks you something while its agents or background jobs are still running turns red, pulsing until the work finishes; before, it stayed yellow until everything was done
+- A session that ends a reply with a question for you (the box with answer buttons) turns red until you reply; before, it turned green, or stayed yellow while its agents or jobs ran; red pulses while work is still running
 - Fixed: agents and jobs reporting back after a question no longer count as your answer
 
 ## Privacy

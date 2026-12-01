@@ -7,7 +7,7 @@ A little pixel pet by your clock for every Claude session you're working in. Eac
 | Color | Means |
 |---|---|
 | Yellow | That session is replying, or agents and background jobs it started are still running |
-| Red | That session needs you: a question or an approval is waiting; a question that Claude can't continue without stays red until you answer it, even after you've looked; so does any question asked while its agents or jobs are still running |
+| Red | That session needs you: a question or an approval is waiting; a question that Claude can't continue without stays red until you answer it, even after you've looked; so does a question Claude asks at the end of a reply (the box with answer buttons), until you reply |
 | Green | That session is absolutely done: the reply and everything it started have finished |
 | Black | The Claude desktop app is closed (a single pet stands in for all of them until Claude opens again) |
 
