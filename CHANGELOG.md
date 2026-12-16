@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8 (2026-12-16)
+
+- Fixed: a session started by another session got two pets (Claude's sidebar adds "Started by Claude from ..." to its name)
+- Fixed: right after a session was renamed, a second pet could appear under its old name
+- Fixed: when Claude Light was installed or updated by a Claude session, it ran inside the Claude app's container, where Windows gave it a private, outdated copy of its settings and pet list; old pets came back and settings reset until the next restart; it now restarts itself outside the container
+- Fixed: the "done" pop-up and chime were skipped for most finished sessions
+- Fixed: "needs you" could pop up and chime again for the same question, when the session briefly went back to work while its agents reported in; a session with an open question now stays red while it does that
+- Much less memory: reading a very large session log (hundreds of MB) could briefly take over 2 GB; it now reads logs a few MB at a time (about 50 MB in use instead of 380 MB)
+- Skips Claude Code's full-conversation copies in the logs, which were slow to read and could bring back an old question
+
 ## 1.7 (2026-11-30)
 
 - A session that ends a reply with a question for you (the box with answer buttons) turns red until you reply; before, it turned green, or stayed yellow while its agents or jobs ran; red pulses while work is still running

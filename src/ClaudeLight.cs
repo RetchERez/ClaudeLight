@@ -31,18 +31,68 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Light")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("1.7.0.0")]
-[assembly: AssemblyFileVersion("1.7.0.0")]
-[assembly: AssemblyInformationalVersion("1.7")]
+[assembly: AssemblyVersion("1.8.0.0")]
+[assembly: AssemblyFileVersion("1.8.0.0")]
+[assembly: AssemblyInformationalVersion("1.8")]
 
 namespace ClaudeLight
 {
     static class Program
     {
-        public const string Version = "1.7";
+        public const string Version = "1.8";
         public const string QuitEventName = "Local\\ClaudeLightQuit";
         public const string HelloEventName = "Local\\ClaudeLightHello";
         public const string MutexName = "Local\\ClaudeLightDesktopTray";
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetCurrentPackageFullName(ref int length, StringBuilder name);
+
+        static bool InPackage()
+        {
+            try { int len = 0; return GetCurrentPackageFullName(ref len, null) != 15700; }   // 15700 = no package
+            catch { return false; }   // Windows 7: no packages at all
+        }
+
+        // Started from inside a packaged app (the Claude app runs Claude Code sessions that way), Windows can
+        // quietly redirect what we write under AppData\Local into that app's own folder
+        // (AppData\Local\Packages\<app>\LocalCache\Local), even though the process has no package of its own.
+        // Settings and pets would then come from a stale private copy. Test it with a small file.
+        static bool Redirected()
+        {
+            try
+            {
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string dir = Path.Combine(local, "ClaudeLight");
+                string name = "probe-" + Guid.NewGuid().ToString("N") + ".tmp";
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, name), "");
+                bool moved = false;
+                string packages = Path.Combine(local, "Packages");
+                if (Directory.Exists(packages))
+                    foreach (string d in Directory.GetDirectories(packages))
+                        if (File.Exists(Path.Combine(d, "LocalCache", "Local", "ClaudeLight", name))) { moved = true; break; }
+                File.Delete(Path.Combine(dir, name));
+                return moved;
+            }
+            catch { return false; }
+        }
+
+        // Windows Management starts the new process itself, so it doesn't inherit the container.
+        static bool RelaunchOutside(string[] args)
+        {
+            try
+            {
+                StringBuilder cmd = new StringBuilder("\"" + Application.ExecutablePath + "\"");
+                foreach (string a in args) cmd.Append(" \"" + a + "\"");
+                cmd.Append(" /outside");
+                using (System.Management.ManagementClass mc = new System.Management.ManagementClass("Win32_Process"))
+                {
+                    object rc = mc.InvokeMethod("Create", new object[] { cmd.ToString(), null, null, null });
+                    return Convert.ToUInt32(rc) == 0;
+                }
+            }
+            catch { return false; }
+        }
 
         [STAThread]
         static void Main(string[] args)
@@ -64,6 +114,10 @@ namespace ClaudeLight
                 Installer.OfferInstall(quiet || cmd == "install");
                 return;
             }
+
+            // Started by the Claude app (a Claude session installing or updating it): Windows runs it inside Claude's
+            // app container, where its settings and pet list are a private copy. Start again outside it instead.
+            if (!Array.Exists(args, delegate (string a) { return a.TrimStart('/', '-').ToLowerInvariant() == "outside"; }) && (InPackage() || Redirected()) && RelaunchOutside(args)) return;
 
             // The installer starts the installed copy with /installed, /updated or /reinstalled so it can say so.
             string welcome = (cmd == "installed" || cmd == "updated" || cmd == "reinstalled") ? cmd : "";
@@ -185,7 +239,7 @@ namespace ClaudeLight
             for (int i = lines.Length - 1; i >= 0 && (state == null || title == null); i--)
             {
                 string line = lines[i];
-                if (line.Length < 2 || line[0] != '{') continue;
+                if (line.Length < 2 || line[0] != '{' || IsCopy(line)) continue;
                 bool maybeTitle = title == null && line.IndexOf("\"custom-title\"", StringComparison.Ordinal) >= 0;
                 bool maybeState = state == null && (line.IndexOf("\"type\":\"assistant\"", StringComparison.Ordinal) >= 0
                     || line.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) >= 0
@@ -201,7 +255,8 @@ namespace ClaudeLight
             }
             // A reply that ended with a *blocking* question (Claude can't go on without your answer) still needs you,
             // even after Claude's sidebar stops saying "Awaiting input" because you looked at it.
-            int ask = state == "ended" && stateLine > 0 ? EndedWithAsk(lines, stateLine) : 0;
+            // While it replies to its agents and jobs reporting back, a question it asked you is still open.
+            int ask = stateLine > 0 && (state == "ended" || state == "working") ? EndedWithAsk(lines, state == "ended" ? stateLine : lines.Length) : 0;
             if (ask > 0) state = "needs";   // a question waits for your answer: red until you reply
             if (state != null) fs.Asks = ask == 1;
             if (title == null && fs.Title == null) title = FindTitleInWholeFile(path);
@@ -218,7 +273,7 @@ namespace ClaudeLight
             for (int i = from - 1, seen = 0; i >= 0 && seen < 400; i--, seen++)
             {
                 string line = lines[i];
-                if (line.Length < 2 || line[0] != '{') continue;
+                if (line.Length < 2 || line[0] != '{' || IsCopy(line)) continue;
                 bool userPrompt = line.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) >= 0 && line.IndexOf("tool_result", StringComparison.Ordinal) < 0
                     && !IsNotice(line);   // agents and jobs reporting back aren't your answer
                 if (userPrompt) return 0;   // reached your message: no question in this turn
@@ -244,6 +299,13 @@ namespace ClaudeLight
                 catch { }
             }
             return 0;
+        }
+
+        // "api-request-blob" entries are copies of the whole conversation (megabytes, with every old question
+        // in them): never read them as the conversation's state.
+        static bool IsCopy(string line)
+        {
+            return line.StartsWith("{\"type\":\"api-request-blob\"", StringComparison.Ordinal);
         }
 
         // Messages the app adds on its own (agents and jobs reporting back, messages from other sessions).
@@ -361,6 +423,58 @@ namespace ClaudeLight
         static readonly System.Text.RegularExpressions.Regex rxTime = new System.Text.RegularExpressions.Regex(
             "\"timestamp\":\"([^\"]+)\"");
 
+        static readonly byte[] copyPrefix = Encoding.ASCII.GetBytes("{\"type\":\"api-request-blob\"");
+
+        static bool StartsWithCopy(byte[] b, int off, int len)
+        {
+            if (len < copyPrefix.Length) return false;
+            for (int i = 0; i < copyPrefix.Length; i++) if (b[off + i] != copyPrefix[i]) return false;
+            return true;
+        }
+
+        // The complete lines from where the file was read up to last time, a few MB at a time. Session logs can
+        // reach hundreds of MB; reading them whole took that much memory. Copies of the whole conversation
+        // ("api-request-blob" lines) and huge lines are skipped without being decoded.
+        static IEnumerable<string> NewLines(FileStream f, FileState fs)
+        {
+            byte[] chunk = new byte[4 << 20];
+            MemoryStream carry = new MemoryStream();
+            bool skipping = false;
+            long pos = fs.Offset;
+            int n;
+            while ((n = f.Read(chunk, 0, chunk.Length)) > 0)
+            {
+                int start = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    if (chunk[i] != (byte)'\n') continue;
+                    string line = null;
+                    if (!skipping)
+                    {
+                        if (carry.Length == 0)
+                        {
+                            if (!StartsWithCopy(chunk, start, i - start)) line = Encoding.UTF8.GetString(chunk, start, i - start);
+                        }
+                        else
+                        {
+                            carry.Write(chunk, start, i - start);
+                            if (!StartsWithCopy(carry.GetBuffer(), 0, (int)carry.Length)) line = Encoding.UTF8.GetString(carry.GetBuffer(), 0, (int)carry.Length);
+                        }
+                    }
+                    carry.SetLength(0); skipping = false;
+                    start = i + 1;
+                    fs.Offset = pos + start;   // only complete lines count as read
+                    if (line != null) yield return line;
+                }
+                if (!skipping && start < n)
+                {
+                    carry.Write(chunk, start, n - start);
+                    if (StartsWithCopy(carry.GetBuffer(), 0, (int)carry.Length) || carry.Length > (16 << 20)) { skipping = true; carry.SetLength(0); }
+                }
+                pos += n;
+            }
+        }
+
         // Reads only what was added since last time (the whole file the first time).
         static void ScanBackground(string path, FileState fs)
         {
@@ -370,14 +484,7 @@ namespace ClaudeLight
                 {
                     if (fs.Offset > f.Length) fs.Offset = 0;
                     f.Seek(fs.Offset, SeekOrigin.Begin);
-                    byte[] buf = new byte[f.Length - fs.Offset];
-                    int got = 0;
-                    while (got < buf.Length) { int n = f.Read(buf, got, buf.Length - got); if (n <= 0) break; got += n; }
-                    int lastNl = Array.LastIndexOf(buf, (byte)'\n', got - 1 < 0 ? 0 : got - 1);
-                    if (got == 0 || lastNl < 0) return;   // no complete line yet
-                    string text = Encoding.UTF8.GetString(buf, 0, lastNl + 1);
-                    fs.Offset += lastNl + 1;
-                    foreach (string line in text.Split('\n'))
+                    foreach (string line in NewLines(f, fs))
                     {
                         bool launch = line.IndexOf("in background with ID: ", StringComparison.Ordinal) >= 0
                             || line.IndexOf("moved to the background (ID: ", StringComparison.Ordinal) >= 0
@@ -1090,6 +1197,14 @@ namespace ClaudeLight
             return false;
         }
 
+        // A session started by another session shows that under its name in the sidebar ("<title> Started by
+        // Claude from <other session>"); the session itself is just <title>, as in its log.
+        public static string CleanTitle(string title)
+        {
+            int i = title.IndexOf(" Started by Claude from ", StringComparison.Ordinal);
+            return i > 0 ? title.Substring(0, i).Trim() : title;
+        }
+
         public static string RowTitle(string name, string[] statuses)
         {
             foreach (string p in statuses)
@@ -1249,7 +1364,7 @@ namespace ClaudeLight
                     else if (Settings.RowMatches(name, s.DoneRows)) { st = "done"; pats = s.DoneRows; }
                     if (st == null) continue;
                     SessionInfo si = new SessionInfo();
-                    si.Row = name; si.Title = Settings.RowTitle(name, pats); si.State = st;
+                    si.Row = name; si.Title = Settings.CleanTitle(Settings.RowTitle(name, pats)); si.State = st;
                     if (!sessions.ContainsKey(si.Title)) sessions[si.Title] = si;   // a session can be listed twice (pinned + group)
                     continue;
                 }
@@ -2139,11 +2254,13 @@ namespace ClaudeLight
             public DateTime QuietSince = DateTime.MinValue;   // when it first looked done, while still yellow or red
             public bool Unseen;   // finished and not looked at yet: blinks (if on) until you click it or open the session
             public int Background;   // agents / background commands still running for this session
-            public DateTime Since = DateTime.Now;   // when its color last changed (for "for 4 min" / "12 min ago")
+            public DateTime Since = DateTime.Now;
+            public DateTime NeedsLeft = DateTime.MinValue;   // when it last stopped being red   // when its color last changed (for "for 4 min" / "12 min ago")
         }
         List<SessionPet> pets = new List<SessionPet>();
         SessionPet menuPet;                                                       // the pet whose menu is opening
         Dictionary<string, string> closedPets = new Dictionary<string, string>();  // title -> its state when you closed it
+        Dictionary<string, DateTime> renamedAway = new Dictionary<string, DateTime>();  // old title -> when the session was renamed
         IntPtr claudeHwnd = IntPtr.Zero;
 
         // Going from working / needs-you to done / idle waits for GreenAfterSeconds of quiet: sessions often pause
@@ -2176,6 +2293,7 @@ namespace ClaudeLight
                         {
                             Log.Write("pet: \"" + rn.Key + "\" renamed to \"" + rn.Value + "\"");
                             p.Title = rn.Value; p.Misses = 0; changed = true;
+                            renamedAway[rn.Key] = DateTime.Now; renamedAway.Remove(rn.Value);
                             if (p.Active) SetPetTip(p);
                         }
             // Never two pets for one session: Claude's sidebar can show a new name before the log reports the
@@ -2244,6 +2362,9 @@ namespace ClaudeLight
                     if (closedAt == si.State) continue;
                     closedPets.Remove(si.Title);
                 }
+                // Just renamed: Claude's sidebar can show the old name for a while; that's the same session, not a new one.
+                DateTime renamedAt;
+                if (renamedAway.TryGetValue(si.Title, out renamedAt) && (DateTime.Now - renamedAt).TotalMinutes < 10) continue;
                 // Same session back again: reuse the slot it had, so its pet sits in the same spot on the taskbar.
                 SessionPet p = null;
                 foreach (SessionPet q in pets) if (!q.Active && q.Title == si.Title) { p = q; break; }
@@ -2422,9 +2543,11 @@ namespace ClaudeLight
             p.State = st;
             if (st != prev) { Log.Write("pet: \"" + p.Title + "\" " + (prev.Length > 0 ? prev : "new") + " -> " + st); p.Since = DateTime.Now; }
             if (st == "working" && prev != "working") p.WorkStart = DateTime.Now;
-            if (st == "needs" && prev != "needs" && alertOk)
+            if (prev == "needs" && st != "needs") p.NeedsLeft = DateTime.Now;
+            // Back to red within a minute (it was answering its agents, say): the same question, so no second alert.
+            if (st == "needs" && prev != "needs" && alertOk && (DateTime.Now - p.NeedsLeft).TotalSeconds > 60)
                 PetAlert(p, ShortTitle(p.Title) + " needs you", "It's waiting for your answer or approval. Click to open it.", true);
-            if (st == "done" && prev == "working") PetAlertDone(p, alertOk);
+            if ((st == "done" || st == "idle") && prev == "working") PetAlertDone(p, alertOk);   // the logs say "idle" when a reply ends
             // Finished (even while you were looking at it in Claude, which never marks it unread): new until you
             // click its pet, open it in Claude, or it starts again. Claude's own "unread" counts too.
             if ((st == "done" || st == "idle") && (prev == "working" || prev == "needs")) p.Unseen = true;
