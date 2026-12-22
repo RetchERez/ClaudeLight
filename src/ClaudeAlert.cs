@@ -482,6 +482,8 @@ namespace ClaudeAlert
         // A message to an agent that already finished wakes it up again.
         static readonly System.Text.RegularExpressions.Regex rxResume = new System.Text.RegularExpressions.Regex(
             "\\\\\"message\\\\\":\\\\\"(?:Resuming agent |Message queued for delivery to )([A-Za-z0-9_-]+)");
+        static readonly System.Text.RegularExpressions.Regex rxResumedId = new System.Text.RegularExpressions.Regex(
+            "\\\\\"resumedAgentId\\\\\":\\\\\"([A-Za-z0-9_-]+)");
         static readonly System.Text.RegularExpressions.Regex rxStopped = new System.Text.RegularExpressions.Regex(
             "Successfully stopped task: ([A-Za-z0-9_-]+)");
         static readonly System.Text.RegularExpressions.Regex rxSessionId = new System.Text.RegularExpressions.Regex(
@@ -559,7 +561,8 @@ namespace ClaudeAlert
                             || line.IndexOf("Async agent launched successfully", StringComparison.Ordinal) >= 0
                             || line.IndexOf("Monitor started (task ", StringComparison.Ordinal) >= 0
                             || line.IndexOf("Resuming agent ", StringComparison.Ordinal) >= 0
-                            || line.IndexOf("Message queued for delivery to ", StringComparison.Ordinal) >= 0;
+                            || line.IndexOf("Message queued for delivery to ", StringComparison.Ordinal) >= 0
+                            || line.IndexOf("resumedAgentId", StringComparison.Ordinal) >= 0;
                         bool done = line.IndexOf("<task-id>", StringComparison.Ordinal) >= 0 || line.IndexOf("stopped task: ", StringComparison.Ordinal) >= 0;
                         if (!launch && !done) continue;
                         // Only dated entries count: some entries (like "api-request-blob") are undated copies of the
@@ -571,8 +574,17 @@ namespace ClaudeAlert
                         {
                             foreach (System.Text.RegularExpressions.Match m in rxCommand.Matches(line)) fs.Started[m.Groups[1].Value] = when;
                             foreach (System.Text.RegularExpressions.Match m in rxAgent.Matches(line)) fs.Started[m.Groups[1].Value] = when;
+                            // Waking an agent names it by its full ID, or only by the first few characters ("Resuming agent
+                            // a84d0da") with the full one in "resumedAgentId".
+                            foreach (System.Text.RegularExpressions.Match m in rxResumedId.Matches(line)) fs.Started[m.Groups[1].Value] = when;
                             foreach (System.Text.RegularExpressions.Match m in rxResume.Matches(line))
-                                if (fs.Started.ContainsKey(m.Groups[1].Value)) fs.Started[m.Groups[1].Value] = when;   // only agents it started
+                            {
+                                string id = m.Groups[1].Value;
+                                if (!fs.Started.ContainsKey(id))
+                                    foreach (string k in new List<string>(fs.Started.Keys))
+                                        if (id.Length >= 6 && k.StartsWith(id, StringComparison.Ordinal)) { id = k; break; }
+                                if (fs.Started.ContainsKey(id)) fs.Started[id] = when;   // only agents it started
+                            }
                             foreach (System.Text.RegularExpressions.Match m in rxMonitor.Matches(line))
                             {
                                 fs.Started[m.Groups[1].Value] = when;

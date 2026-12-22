@@ -1,4 +1,4 @@
-Fixes pets that turned green while their session was still running a background task (a bug added in 2.1.0).
+Fixes pets that turned green while their session's background tasks or agents were still running.
 
 Still on Claude Light? Download ClaudeAlert.exe and run it: it replaces Claude Light and keeps your settings and pets.
 
@@ -7,6 +7,7 @@ Still on Claude Light? Download ClaudeAlert.exe and run it: it replaces Claude L
 ## What's new in 2.2.0
 
 - Fixed: a pet could turn green while its session was still running a background task; 2.1.0 mistook many current sessions for earlier ones (their logs name themselves among the sessions they continue) and stopped reading their logs; a log now only counts as an earlier session when another, newer log continues it
+- Fixed: a pet could turn green while its session's agents were still working, when an agent was woken again by a message and Claude Code named it by a short ID
 
 ## Privacy
 

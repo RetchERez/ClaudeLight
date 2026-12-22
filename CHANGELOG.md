@@ -3,6 +3,7 @@
 ## 2.2.0 (2026-12-21)
 
 - Fixed: a pet could turn green while its session was still running a background task; 2.1.0 mistook many current sessions for earlier ones (their logs name themselves among the sessions they continue) and stopped reading their logs; a log now only counts as an earlier session when another, newer log continues it
+- Fixed: a pet could turn green while its session's agents were still working, when an agent was woken again by a message and Claude Code named it by a short ID
 
 ## 2.1.0 (2026-12-21)
 

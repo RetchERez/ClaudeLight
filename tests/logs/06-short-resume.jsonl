@@ -1,0 +1,23 @@
+# Waking a finished agent can name it by a short ID ("Resuming agent a84d0da") with the full one in resumedAgentId (2.2.0)
+{"type":"custom-title","customTitle":"Test short resume","sessionId":"x"}
+{"type":"user","message":{"role":"user","content":"Go"},"timestamp":"T-900"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Agent","input":{}}]},"timestamp":"T-890"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":[{"type":"text","text":"Async agent launched successfully. agentId: a84d0da570126a67e (use SendMessage)"}]}]},"timestamp":"T-889"}
+#agentlog a84d0da570126a67e 30
+{"type":"user","message":{"role":"user","content":"<task-notification><task-id>a84d0da570126a67e</task-id><status>completed</status></task-notification>"},"timestamp":"T-600"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-590"}
+#expect ended 0
+{"type":"user","message":{"role":"user","content":"Check again"},"timestamp":"T-300"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"SendMessage","input":{}}]},"timestamp":"T-299"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":[{"type":"text","text":"{\"success\":true,\"message\":\"Resuming agent a84d0da\",\"resumedAgentId\":\"a84d0da570126a67e\"}"}]}]},"timestamp":"T-298"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-290"}
+#expect ended 1
+{"type":"user","message":{"role":"user","content":"<task-notification><task-id>a84d0da570126a67e</task-id><status>completed</status></task-notification>"},"timestamp":"T-200"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-190"}
+#expect ended 0
+# the short ID alone is enough too
+{"type":"user","message":{"role":"user","content":"Once more"},"timestamp":"T-150"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"SendMessage","input":{}}]},"timestamp":"T-149"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":[{"type":"text","text":"{\"success\":true,\"message\":\"Resuming agent a84d0da\"}"}]}]},"timestamp":"T-148"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-140"}
+#expect ended 1
