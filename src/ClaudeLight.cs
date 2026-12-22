@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Light")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("1.8.0.0")]
-[assembly: AssemblyFileVersion("1.8.0.0")]
-[assembly: AssemblyInformationalVersion("1.8")]
+[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyFileVersion("1.9.0.0")]
+[assembly: AssemblyInformationalVersion("1.9")]
 
 namespace ClaudeLight
 {
     static class Program
     {
-        public const string Version = "1.8";
+        public const string Version = "1.9";
         public const string QuitEventName = "Local\\ClaudeLightQuit";
         public const string HelloEventName = "Local\\ClaudeLightHello";
         public const string MutexName = "Local\\ClaudeLightDesktopTray";
@@ -2724,25 +2724,15 @@ namespace ClaudeLight
                 err.Enabled = false;
                 m.Items.Add(err);
             }
-            // Opened from a session's pet: offer to close just that pet.
             SessionPet target = menuPet;
             menuPet = null;
-            if (target != null && target.Active)
+            ToolStripMenuItem exit = new ToolStripMenuItem("Exit Claude Light...");
+            exit.Click += delegate
             {
-                string name = ShortTitle(target.Title);
-                if (name.Length > 40) name = name.Substring(0, 37) + "...";
-                ToolStripMenuItem closeOne = new ToolStripMenuItem("Close this pet (" + name + ")");
-                closeOne.Click += delegate
-                {
-                    closedPets[target.Title] = target.State;   // back when the session's state changes
-                    Log.Write("pet: \"" + target.Title + "\" closed");
-                    target.Active = false; target.State = ""; target.Unseen = false; target.Icon.Visible = false;
-                    SavePets();
-                };
-                m.Items.Add(closeOne);
-            }
-            ToolStripMenuItem exit = new ToolStripMenuItem("Exit Claude Light");
-            exit.Click += delegate { Quit(); };
+                // Asked first: an accidental click would leave every pet frozen without saying so.
+                if (MessageBox.Show("Exit Claude Light?\n\nThe pets stop updating until you start it again from the Start menu.",
+                    "Claude Light", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK) Quit();
+            };
             m.Items.Add(exit);
             if (Installer.IsInstalledCopy())
             {
@@ -2775,6 +2765,7 @@ namespace ClaudeLight
             m.Items.Add(Check("Sort pets by color (red, yellow, green)", settings.SortPets, delegate { settings.SortPets = !settings.SortPets; SaveSettings(); }));
             m.Items.Add(Check("Update while Claude is minimized (reads session logs)", settings.ReadSessionLogs,
                 delegate { settings.ReadSessionLogs = !settings.ReadSessionLogs; SaveSettings(); }));
+            m.Items.Add(Check("Start with Windows", StartsWithWindows, delegate { StartsWithWindows = !StartsWithWindows; }));
 
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Check("Show overall pet", settings.MainPet, delegate { settings.MainPet = !settings.MainPet; SaveSettings(); UpdateMainVisible(); }));
@@ -2803,10 +2794,24 @@ namespace ClaudeLight
             log.Click += delegate { try { Process.Start("notepad.exe", "\"" + Log.FilePath + "\""); } catch { } };
             trouble.DropDownItems.Add(log);
             m.Items.Add(trouble);
-            m.Items.Add(Check("Start with Windows", StartsWithWindows, delegate { StartsWithWindows = !StartsWithWindows; }));
             // The tray menu opens upward from the cursor, so the last item is the easiest to hit by accident:
             // make it something harmless. Exit and Uninstall sit at the top, far from the cursor.
             m.Items.Add(new ToolStripSeparator());
+            // Opened from a session's pet: close just that pet. Down here by the cursor, far from Exit at the top.
+            if (target != null && target.Active)
+            {
+                string name = ShortTitle(target.Title);
+                if (name.Length > 40) name = name.Substring(0, 37) + "...";
+                ToolStripMenuItem closeOne = new ToolStripMenuItem("Close this pet (" + name + ")");
+                closeOne.Click += delegate
+                {
+                    closedPets[target.Title] = target.State;   // back when the session's state changes
+                    Log.Write("pet: \"" + target.Title + "\" closed");
+                    target.Active = false; target.State = ""; target.Unseen = false; target.Icon.Visible = false;
+                    SavePets();
+                };
+                m.Items.Add(closeOne);
+            }
             ToolStripMenuItem openClaude = new ToolStripMenuItem("Open Claude");
             openClaude.Font = new Font(openClaude.Font, FontStyle.Bold);
             openClaude.Click += delegate

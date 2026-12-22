@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9 (2026-12-21)
+
+- Start with Windows moved up into the list of switches, so it's easy to find
+- Close this pet moved to the bottom of the menu, by Open Claude, far from Exit
+- Exit asks before closing, so an accidental click doesn't leave the pets frozen
+
 ## 1.8 (2026-12-16)
 
 - Fixed: a session started by another session got two pets (Claude's sidebar adds "Started by Claude from ..." to its name)

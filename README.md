@@ -84,10 +84,11 @@ Right-click any pet:
 - **Sort pets by color** (off by default): pets line up red, yellow, green from left to right, so finished sessions move to the right; the pets keep their spots on the taskbar and swap sessions instead of jumping around
 - **Update while Claude is minimized** (on by default): also reads Claude Code's session logs, so pets change on time even while Claude is minimized (see How it works)
 - **Show overall pet**: an extra pet that sums up all sessions
-- **Close this pet** (in a pet's own menu): hides just that pet until its session changes state, for example starts working again
+- **Close this pet** (near the bottom of a pet's own menu): hides just that pet until its session changes state, for example starts working again
 - **Remove finished (green) pets**
 - **Troubleshooting**: scan Claude's buttons, open the settings file, open the log file (each pet's color changes and clicks)
-- **Start with Windows**, **Exit Claude Light**, **Uninstall** (Exit and Uninstall sit at the top of the menu, away from the cursor; the bottom item, **Open Claude**, brings Claude to the front)
+- **Start with Windows** (on by default), with the other switches
+- **Exit Claude Light** asks before closing; Exit and **Uninstall** sit at the top of the menu, away from the cursor, and **Close this pet** sits at the bottom, just above **Open Claude**
 
 Settings are kept in `%LOCALAPPDATA%\ClaudeLight\settings.ini`. Claude Light reloads it as soon as you save it.
 
