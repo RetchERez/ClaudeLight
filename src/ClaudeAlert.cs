@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Alert")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
-[assembly: AssemblyInformationalVersion("2.1.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyInformationalVersion("2.2.0")]
 
 namespace ClaudeAlert
 {
     static class Program
     {
-        public const string Version = "2.1.0";
+        public const string Version = "2.2.0";
         public const string QuitEventName = "Local\\ClaudeAlertQuit";
         public const string HelloEventName = "Local\\ClaudeAlertHello";
         public const string MutexName = "Local\\ClaudeAlertDesktopTray";
@@ -227,12 +227,13 @@ namespace ClaudeAlert
                     recent = list;
                 }
                 // A session that was compacted or rewound goes on in a new log, which names the old one: the old log
-                // is a previous session, never a current one, however it ended.
-                HashSet<string> continued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                // is a previous session, never a current one, however it ended. A log can name itself in that list,
+                // so only another, newer log counts.
+                Dictionary<string, DateTime> continued = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
                 foreach (string path in recent)
                 {
                     FileState prior;
-                    if (files.TryGetValue(path, out prior)) foreach (string id in prior.DerivedFrom) continued.Add(id);
+                    if (files.TryGetValue(path, out prior)) NoteContinued(continued, prior);
                 }
                 foreach (string path in recent)
                 {
@@ -247,9 +248,9 @@ namespace ClaudeAlert
                         Parse(path, fs);
                         ScanBackground(path, fs);
                     }
-                    foreach (string id in fs.DerivedFrom) continued.Add(id);
+                    NoteContinued(continued, fs);
                     if (fs.Title == null || fs.State == null) continue;
-                    if (continued.Contains(System.IO.Path.GetFileNameWithoutExtension(path))) continue;
+                    if (IsContinued(continued, fs)) continue;
                     Info prev;
                     if (result.TryGetValue(fs.Title, out prev) && prev.WriteUtc >= fs.WriteUtc) continue;
                     Info i = new Info(); i.State = fs.State; i.WriteUtc = fs.WriteUtc; i.Background = Pending(fs);
@@ -259,10 +260,36 @@ namespace ClaudeAlert
                     i.Id = System.IO.Path.GetFileNameWithoutExtension(path);
                 }
                 foreach (string title in new List<string>(result.Keys))
-                    if (continued.Contains(result[title].Id)) result.Remove(title);
+                {
+                    FileState rf;
+                    foreach (KeyValuePair<string, FileState> kv in files)
+                        if (System.IO.Path.GetFileNameWithoutExtension(kv.Key).Equals(result[title].Id, StringComparison.OrdinalIgnoreCase))
+                        { rf = kv.Value; if (IsContinued(continued, rf)) result.Remove(title); break; }
+                }
             }
             catch (Exception ex) { Log.Write("logs: " + ex.GetType().Name + ": " + ex.Message); }
             return result;
+        }
+
+        static string IdOf(FileState fs) { return fs.Path == null ? "" : System.IO.Path.GetFileNameWithoutExtension(fs.Path); }
+
+        // id -> when the newest log that continues it was written (a log naming itself doesn't count)
+        static void NoteContinued(Dictionary<string, DateTime> continued, FileState fs)
+        {
+            string own = IdOf(fs);
+            foreach (string id in fs.DerivedFrom)
+            {
+                if (id.Equals(own, StringComparison.OrdinalIgnoreCase)) continue;
+                DateTime at;
+                if (!continued.TryGetValue(id, out at) || fs.WriteUtc > at) continued[id] = fs.WriteUtc;
+            }
+        }
+
+        // Continued by another log written after this one: an earlier session.
+        static bool IsContinued(Dictionary<string, DateTime> continued, FileState fs)
+        {
+            DateTime at;
+            return continued.TryGetValue(IdOf(fs), out at) && at >= fs.WriteUtc;
         }
 
         // Reads the end of the file and walks back to the newest line that says whether a turn is running,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.0 (2026-12-21)
+
+- Fixed: a pet could turn green while its session was still running a background task; 2.1.0 mistook many current sessions for earlier ones (their logs name themselves among the sessions they continue) and stopped reading their logs; a log now only counts as an earlier session when another, newer log continues it
+
 ## 2.1.0 (2026-12-21)
 
 - Fixed: a pet could stay yellow with "1 running" after its session was done, when an agent had been stopped and then sent a message; an agent now only counts as running while its own log is still being written (within the last 15 minutes)

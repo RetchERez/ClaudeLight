@@ -51,6 +51,16 @@ foreach ($file in Get-ChildItem (Join-Path $PSScriptRoot '..\tests\logs') -Filte
     Remove-Item (Join-Path ([IO.Path]::GetTempPath()) $name) -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# Continued sessions: a log names the earlier logs it continues, and sometimes itself (2.2.0)
+$note = $tt.GetMethod('NoteContinued', $bf); $isCont = $tt.GetMethod('IsContinued', $bf)
+$cur = [Activator]::CreateInstance($fsT); $fsT.GetField('Path').SetValue($cur, 'C:\x\aaaa.jsonl'); $fsT.GetField('WriteUtc').SetValue($cur, [DateTime]::UtcNow)
+$old = [Activator]::CreateInstance($fsT); $fsT.GetField('Path').SetValue($old, 'C:\x\bbbb.jsonl'); $fsT.GetField('WriteUtc').SetValue($old, [DateTime]::UtcNow.AddHours(-1))
+$fsT.GetField('DerivedFrom').GetValue($cur).Add('aaaa') | Out-Null; $fsT.GetField('DerivedFrom').GetValue($cur).Add('bbbb') | Out-Null
+$cont = [System.Collections.Generic.Dictionary[string,DateTime]]::new()
+$note.Invoke($null, ([object[]]@([System.Collections.Generic.Dictionary[string,DateTime]]$cont, $cur))); $note.Invoke($null, ([object[]]@([System.Collections.Generic.Dictionary[string,DateTime]]$cont, $old)))
+$checks++; if ($isCont.Invoke($null, ([object[]]@([System.Collections.Generic.Dictionary[string,DateTime]]$cont, $cur)))) { $fail++; 'FAIL a log that names itself was treated as an earlier session' }
+$checks++; if (-not $isCont.Invoke($null, ([object[]]@([System.Collections.Generic.Dictionary[string,DateTime]]$cont, $old)))) { $fail++; 'FAIL the earlier log a session continues was still treated as current' }
+
 # Session names from Claude's sidebar
 $st = $asm.GetType('ClaudeAlert.Settings')
 $titles = @(
