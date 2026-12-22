@@ -1,6 +1,8 @@
 # Replays the session logs in tests\logs through the app's own log reader and checks the color it gives at
 # every "#expect <state> <background>" line. Lines are fed in one at a time, the way a live log grows.
 # "T-600" in a timestamp means 600 seconds ago. Run by build.ps1 after each build.
+#   #agentlog <id> <seconds>   an agent's own log file, last written that many seconds ago
+#   #derivedfrom <session id>  the log so far names that session as the one it continues
 param([Parameter(Mandatory = $true)][string]$Exe)
 $ErrorActionPreference = 'Stop'
 $asm = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($Exe))
@@ -8,28 +10,46 @@ $tt = $asm.GetType('ClaudeAlert.Transcripts')
 $bf = [Reflection.BindingFlags]'Static,NonPublic,Public'
 $fsT = $tt.GetNestedType('FileState', 'NonPublic')
 $parse = $tt.GetMethod('Parse', $bf); $scan = $tt.GetMethod('ScanBackground', $bf); $pending = $tt.GetMethod('Pending', $bf)
-$tmp = [string](Join-Path ([IO.Path]::GetTempPath()) ('cl-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.jsonl'))
 $fail = 0; $checks = 0
+
+function Read-Log($tmp, $fs) { $parse.Invoke($null, @([string]$tmp, $fs)); $scan.Invoke($null, @([string]$tmp, $fs)) }
+
 foreach ($file in Get-ChildItem (Join-Path $PSScriptRoot '..\tests\logs') -Filter *.jsonl | Sort-Object Name) {
-    $fs = [Activator]::CreateInstance($fsT)
+    $name = 'cl-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $tmp = [string](Join-Path ([IO.Path]::GetTempPath()) ($name + '.jsonl'))
+    $agentDir = [string](Join-Path ([IO.Path]::GetTempPath()) ($name + '\subagents'))
+    $fs = [Activator]::CreateInstance($fsT); $fsT.GetField('Path').SetValue($fs, $tmp)
     [IO.File]::WriteAllText($tmp, '')
     $n = 0
     foreach ($line in [IO.File]::ReadAllLines($file.FullName)) {
         $n++
         if ($line -match '^#expect (\S+) (\d+)') {
-            $parse.Invoke($null, @([string]$tmp, $fs)); $scan.Invoke($null, @([string]$tmp, $fs))
+            Read-Log $tmp $fs
             $st = $fsT.GetField('State').GetValue($fs); $bg = $pending.Invoke($null, @($fs))
             if ($st -eq 'ended' -and $fsT.GetField('Asks').GetValue($fs) -and $bg -gt 0) { $st = 'needs' }
             $checks++
             if ($st -ne $Matches[1] -or $bg -ne [int]$Matches[2]) { $fail++; "FAIL $($file.Name):$n  expected $($Matches[1]) $($Matches[2]), got $st $bg" }
             continue
         }
+        if ($line -match '^#agentlog (\S+) (\d+)') {
+            New-Item -ItemType Directory -Force $agentDir | Out-Null
+            $al = Join-Path $agentDir ('agent-' + $Matches[1] + '.jsonl'); [IO.File]::WriteAllText($al, '{}')
+            [IO.File]::SetLastWriteTimeUtc($al, [DateTime]::UtcNow.AddSeconds(-[int]$Matches[2]))
+            continue
+        }
+        if ($line -match '^#derivedfrom (\S+)') {
+            Read-Log $tmp $fs
+            $checks++
+            if (-not $fsT.GetField('DerivedFrom').GetValue($fs).Contains($Matches[1])) { $fail++; "FAIL $($file.Name):$n  not read as continuing $($Matches[1])" }
+            continue
+        }
         if ($line.StartsWith('#')) { continue }
         $line = [regex]::Replace($line, '"T-(\d+)"', { param($m) '"' + [DateTime]::UtcNow.AddSeconds(-[int]$m.Groups[1].Value).ToString('yyyy-MM-ddTHH:mm:ss.fffZ') + '"' })
         [IO.File]::AppendAllText($tmp, $line + "`n")
     }
+    Remove-Item $tmp -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path ([IO.Path]::GetTempPath()) $name) -Recurse -Force -ErrorAction SilentlyContinue
 }
-Remove-Item $tmp -ErrorAction SilentlyContinue
 
 # Session names from Claude's sidebar
 $st = $asm.GetType('ClaudeAlert.Settings')

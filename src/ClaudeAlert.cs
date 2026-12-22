@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Alert")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
-[assembly: AssemblyInformationalVersion("2.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyInformationalVersion("2.1.0")]
 
 namespace ClaudeAlert
 {
     static class Program
     {
-        public const string Version = "2.0";
+        public const string Version = "2.1.0";
         public const string QuitEventName = "Local\\ClaudeAlertQuit";
         public const string HelloEventName = "Local\\ClaudeAlertHello";
         public const string MutexName = "Local\\ClaudeAlertDesktopTray";
@@ -190,7 +190,7 @@ namespace ClaudeAlert
     {
         // State: working | ended | needs. Background = agents and background commands the session started that
         // haven't reported back yet; while there are any, the session isn't really done.
-        public class Info { public string State; public DateTime WriteUtc; public int Background; }
+        public class Info { public string State; public DateTime WriteUtc; public int Background; public string Id; }
         class FileState
         {
             public long Len = -1; public DateTime WriteUtc; public string Title, State;
@@ -199,6 +199,8 @@ namespace ClaudeAlert
             public Dictionary<string, DateTime> Started = new Dictionary<string, DateTime>();
             public Dictionary<string, DateTime> Finished = new Dictionary<string, DateTime>();   // id -> when it last reported back
             public Dictionary<string, DateTime> Expires = new Dictionary<string, DateTime>();   // monitors stop on their own
+            public HashSet<string> DerivedFrom = new HashSet<string>();   // earlier sessions this one continues (compacted, rewound)
+            public string Path;
         }
         static readonly Dictionary<string, FileState> files = new Dictionary<string, FileState>(StringComparer.OrdinalIgnoreCase);
         static List<string> recent = new List<string>();
@@ -224,12 +226,20 @@ namespace ClaudeAlert
                                 if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(f)).TotalHours < 12) list.Add(f);
                     recent = list;
                 }
+                // A session that was compacted or rewound goes on in a new log, which names the old one: the old log
+                // is a previous session, never a current one, however it ended.
+                HashSet<string> continued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string path in recent)
+                {
+                    FileState prior;
+                    if (files.TryGetValue(path, out prior)) foreach (string id in prior.DerivedFrom) continued.Add(id);
+                }
                 foreach (string path in recent)
                 {
                     FileInfo fi = new FileInfo(path);
                     if (!fi.Exists) continue;
                     FileState fs;
-                    if (!files.TryGetValue(path, out fs)) { fs = new FileState(); files[path] = fs; }
+                    if (!files.TryGetValue(path, out fs)) { fs = new FileState(); fs.Path = path; files[path] = fs; }
                     if (fi.Length != fs.Len || fi.LastWriteTimeUtc != fs.WriteUtc)
                     {
                         if (fi.Length < fs.Len) { fs.Offset = 0; fs.Started.Clear(); fs.Finished.Clear(); }   // rewritten
@@ -237,14 +247,19 @@ namespace ClaudeAlert
                         Parse(path, fs);
                         ScanBackground(path, fs);
                     }
+                    foreach (string id in fs.DerivedFrom) continued.Add(id);
                     if (fs.Title == null || fs.State == null) continue;
+                    if (continued.Contains(System.IO.Path.GetFileNameWithoutExtension(path))) continue;
                     Info prev;
                     if (result.TryGetValue(fs.Title, out prev) && prev.WriteUtc >= fs.WriteUtc) continue;
                     Info i = new Info(); i.State = fs.State; i.WriteUtc = fs.WriteUtc; i.Background = Pending(fs);
                     // Still going and asking you something: that needs you (red, pulsing while the work runs).
                     if (i.State == "ended" && fs.Asks && i.Background > 0) i.State = "needs";
                     result[fs.Title] = i;
+                    i.Id = System.IO.Path.GetFileNameWithoutExtension(path);
                 }
+                foreach (string title in new List<string>(result.Keys))
+                    if (continued.Contains(result[title].Id)) result.Remove(title);
             }
             catch (Exception ex) { Log.Write("logs: " + ex.GetType().Name + ": " + ex.Message); }
             return result;
@@ -442,6 +457,8 @@ namespace ClaudeAlert
             "\\\\\"message\\\\\":\\\\\"(?:Resuming agent |Message queued for delivery to )([A-Za-z0-9_-]+)");
         static readonly System.Text.RegularExpressions.Regex rxStopped = new System.Text.RegularExpressions.Regex(
             "Successfully stopped task: ([A-Za-z0-9_-]+)");
+        static readonly System.Text.RegularExpressions.Regex rxSessionId = new System.Text.RegularExpressions.Regex(
+            "\"id\":\"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\"");
         static readonly System.Text.RegularExpressions.Regex rxTime = new System.Text.RegularExpressions.Regex(
             "\"timestamp\":\"([^\"]+)\"");
 
@@ -508,6 +525,8 @@ namespace ClaudeAlert
                     f.Seek(fs.Offset, SeekOrigin.Begin);
                     foreach (string line in NewLines(f, fs))
                     {
+                        if (line.IndexOf("\"type\":\"derived-from\"", StringComparison.Ordinal) >= 0)
+                            foreach (System.Text.RegularExpressions.Match m in rxSessionId.Matches(line)) fs.DerivedFrom.Add(m.Groups[1].Value);
                         bool launch = line.IndexOf("in background with ID: ", StringComparison.Ordinal) >= 0
                             || line.IndexOf("moved to the background (ID: ", StringComparison.Ordinal) >= 0
                             || line.IndexOf("Async agent launched successfully", StringComparison.Ordinal) >= 0
@@ -555,6 +574,21 @@ namespace ClaudeAlert
         }
 
         // Started but not finished, ignoring anything started over 6 hours ago (lost when a session was closed).
+        // Each agent writes its own log (<session>\subagents\agent-<id>.jsonl) while it works. One that hasn't
+        // written for 15 minutes isn't running, whatever the session's log last said (a stopped agent that was
+        // sent a message afterwards never reports back). Background commands and watches have no such log.
+        static bool AgentIdle(FileState fs, string id)
+        {
+            if (fs.Path == null) return false;
+            try
+            {
+                string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(fs.Path), System.IO.Path.GetFileNameWithoutExtension(fs.Path), "subagents");
+                FileInfo a = new FileInfo(System.IO.Path.Combine(dir, "agent-" + id + ".jsonl"));
+                return a.Exists && (DateTime.UtcNow - a.LastWriteTimeUtc).TotalMinutes > 15;
+            }
+            catch { return false; }
+        }
+
         static int Pending(FileState fs)
         {
             int n = 0;
@@ -564,7 +598,7 @@ namespace ClaudeAlert
                 if (fs.Expires.TryGetValue(kv.Key, out until) && DateTime.UtcNow > until) continue;   // the watch ran out
                 DateTime done;
                 bool finished = fs.Finished.TryGetValue(kv.Key, out done) && done >= kv.Value;   // reported back after its last start
-                if (!finished && (DateTime.UtcNow - kv.Value).TotalHours < 6) n++;
+                if (!finished && (DateTime.UtcNow - kv.Value).TotalHours < 6 && !AgentIdle(fs, kv.Key)) n++;
             }
             return n;
         }

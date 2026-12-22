@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.0 (2026-12-21)
+
+- Fixed: a pet could stay yellow with "1 running" after its session was done, when an agent had been stopped and then sent a message; an agent now only counts as running while its own log is still being written (within the last 15 minutes)
+- Fixed: pets could show up for earlier sessions; when a session is compacted or rewound, Claude Code goes on in a new log and the old one is now ignored, so only current sessions (running, waiting for you, or done) get pets
+
 ## 2.0 (2026-12-21)
 
 - New name: Claude Light is now Claude Alert; installing it replaces Claude Light (program, startup entry, Start menu shortcut, Settings > Apps entry) and keeps your settings and pets

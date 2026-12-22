@@ -1,0 +1,20 @@
+# A stopped agent sent a message afterwards never reports back: once its own log goes quiet, it's not running (2.0.1)
+{"type":"custom-title","customTitle":"Test stopped agent","sessionId":"x"}
+{"type":"user","message":{"role":"user","content":"Go"},"timestamp":"T-4000"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Agent","input":{}}]},"timestamp":"T-3990"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":[{"type":"text","text":"Async agent launched successfully. agentId: ag5 (use SendMessage)"}]}]},"timestamp":"T-3989"}
+#agentlog ag5 60
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-3980"}
+#expect ended 1
+{"type":"user","message":{"role":"user","content":"<task-notification><task-id>ag5</task-id><status>stopped</status></task-notification>"},"timestamp":"T-3000"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"SendMessage","input":{}}]},"timestamp":"T-2996"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"{\"success\":true,\"message\":\"Message queued for delivery to ag5 at its next tool round.\"}"}]},"timestamp":"T-2995"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-2990"}
+# its log is still fresh: counts as running
+#expect ended 1
+#agentlog ag5 2995
+# its log stopped when it was stopped, 50 minutes ago: not running
+#expect ended 0
+# a continued session names the log it came from
+{"type":"derived-from","v":1,"sessionId":"x","sessions":[{"type":"claude_code_session","id":"521d3180-aac8-43bd-af36-6c770724e39d","via":"compact"}]}
+#derivedfrom 521d3180-aac8-43bd-af36-6c770724e39d
