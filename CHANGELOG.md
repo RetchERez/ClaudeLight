@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.0 (2026-12-21)
+
+- New name: Claude Light is now Claude Alert; installing it replaces Claude Light (program, startup entry, Start menu shortcut, Settings > Apps entry) and keeps your settings and pets
+- Sessions list in the right-click menu: every session in its color with what it's doing and for how long; click one to open it; closed pets can be shown again from here
+- Mute this session (no pop-ups or sounds for it) and Keep this pet (not removed with the finished ones), in each pet's own menu; both follow renames
+- Settings window: all the switches moved out of the right-click menu into one window, grouped as General, Alerts, Look and Reading Claude
+- High contrast colors: needs you in magenta and done in blue, for people who find red and green hard to tell apart
+- Quiet hours: no sounds between two times you pick
+- Tells you once if Claude was updated and its session list can't be read since, and offers the troubleshooting scan
+- Settings and the pet list are written to a new file first and then swapped in, so a crash can't leave them half written
+- The log no longer rereads itself to trim: at about 200 KB it moves to log.old.txt and starts fresh
+- Fixed: when a Claude session ran the installer, the Start menu shortcut ended up in Claude's private copy of the Start menu
+- Every build now replays a set of test session logs and checks the colors, so earlier fixes can't come undone
+
 ## 1.9 (2026-12-21)
 
 - Start with Windows moved up into the list of switches, so it's easy to find
@@ -10,7 +24,7 @@
 
 - Fixed: a session started by another session got two pets (Claude's sidebar adds "Started by Claude from ..." to its name)
 - Fixed: right after a session was renamed, a second pet could appear under its old name
-- Fixed: when Claude Light was installed or updated by a Claude session, it ran inside the Claude app's container, where Windows gave it a private, outdated copy of its settings and pet list; old pets came back and settings reset until the next restart; it now restarts itself outside the container
+- Fixed: when Claude Alert was installed or updated by a Claude session, it ran inside the Claude app's container, where Windows gave it a private, outdated copy of its settings and pet list; old pets came back and settings reset until the next restart; it now restarts itself outside the container
 - Fixed: the "done" pop-up and chime were skipped for most finished sessions
 - Fixed: "needs you" could pop up and chime again for the same question, when the session briefly went back to work while its agents reported in; a session with an open question now stays red while it does that
 - Much less memory: reading a very large session log (hundreds of MB) could briefly take over 2 GB; it now reads logs a few MB at a time (about 50 MB in use instead of 380 MB)
@@ -40,12 +54,12 @@
 ## 1.4 (2026-11-30)
 
 - A session isn't done while agents or background jobs it started are still running; its pet keeps pulsing yellow until they all report back (pulsing red if it's also waiting for you), and green now means absolutely done; the hover text says how many are running
-- Pets show up and update right after Windows or Claude starts, even before Claude's window has been opened; before, Claude Light could sit idle until something (like the Troubleshooting scan) woke Claude's window
+- Pets show up and update right after Windows or Claude starts, even before Claude's window has been opened; before, Claude Alert could sit idle until something (like the Troubleshooting scan) woke Claude's window
 - Exit and Uninstall moved to the top of the menu, away from the cursor, so they can't be clicked by accident; the bottom item is now Open Claude
 
 ## 1.3 (2026-11-29)
 
-- Pets now change on time while Claude is minimized: Claude stops updating its window for accessibility tools when minimized, so Claude Light also reads Claude Code's session log files, which record the moment a reply starts or ends
+- Pets now change on time while Claude is minimized: Claude stops updating its window for accessibility tools when minimized, so Claude Alert also reads Claude Code's session log files, which record the moment a reply starts or ends
 - A finished session turns green within a couple of seconds, about when Claude's own pop-up notification appears
 - A session that starts working while Claude is minimized (for example, woken by a helper session) turns yellow, and one waiting on a question turns red
 - New menu switch, on by default: Update while Claude is minimized (reads the session logs; only each entry's type and time and the session's name, never what was said)
@@ -53,7 +67,7 @@
 
 ## 1.2 (2026-11-29)
 
-- Fixed: pets could freeze for hours (out of sync) after Claude restarted or switched how its window exposes itself to accessibility tools; Claude Light now reads the window in both modes and never stops trying
+- Fixed: pets could freeze for hours (out of sync) after Claude restarted or switched how its window exposes itself to accessibility tools; Claude Alert now reads the window in both modes and never stops trying
 - Pets turn green as soon as a session is done; a new GreenAfterSeconds setting can make them wait a few quiet seconds first, for anyone who'd rather not see the brief greens between a session's steps
 - Half-finished reads of Claude's window (taken while it redraws) are ignored instead of turning pets green or removing them
 - The right-click menu says when Claude's session list can't be seen and how old the colors are
@@ -69,8 +83,8 @@
 - Sounds menu with previews of both chimes and an on/off switch (on by default)
 - Clearer install: it says whether it's installing, updating (from which version) or reinstalling, shows a small progress window, and confirms with a pop-up once it's running
 - Install never hangs when security software is slow to approve a new program; anything that didn't finish in time is reported instead
-- Opening Claude Light again while it's running (for example from the Start menu) now shows where it is instead of doing nothing
-- Clearer uninstall: it says exactly what's removed, says so when Claude Light isn't installed, and removes the program folder reliably
+- Opening Claude Alert again while it's running (for example from the Start menu) now shows where it is instead of doing nothing
+- Clearer uninstall: it says exactly what's removed, says so when Claude Alert isn't installed, and removes the program folder reliably
 - Fixed: after a clean update, a new copy could sometimes close itself right after starting
 
 ## 1.0 (2026-11-28)

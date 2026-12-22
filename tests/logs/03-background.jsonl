@@ -1,0 +1,46 @@
+# Background commands and agents keep a finished turn pulsing until they report back (1.5, 1.6)
+{"type":"custom-title","customTitle":"Test background","sessionId":"x"}
+{"type":"user","message":{"role":"user","content":"Run the tests"},"timestamp":"T-1200"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Bash","input":{"run_in_background":true}}]},"timestamp":"T-1190"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"Command running in background with ID: bg1. Output is being written to a file"}]},"timestamp":"T-1189"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Agent","input":{}}]},"timestamp":"T-1180"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":[{"type":"text","text":"Async agent launched successfully. agentId: ag1 (use SendMessage)"}]}]},"timestamp":"T-1179"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-1170"}
+#expect ended 2
+{"type":"user","message":{"role":"user","content":"<task-notification><task-id>bg1</task-id><status>completed</status></task-notification>"},"timestamp":"T-1100"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-1090"}
+#expect ended 1
+# an agent waiting on its own background work isn't finished
+{"type":"user","message":{"role":"user","content":"<task-notification><task-id>ag1</task-id><status>completed</status><summary>Agent is waiting on its own background work</summary></task-notification>"},"timestamp":"T-1000"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-990"}
+#expect ended 1
+{"type":"user","message":{"role":"user","content":"<task-notification><task-id>ag1</task-id><status>completed</status></task-notification>"},"timestamp":"T-900"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-890"}
+#expect ended 0
+# a message to a finished agent wakes it up again
+{"type":"user","message":{"role":"user","content":"Ask the agent again"},"timestamp":"T-800"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"SendMessage","input":{}}]},"timestamp":"T-799"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"{\"success\":true,\"message\":\"Message queued for delivery to ag1 at its next tool round.\"}"}]},"timestamp":"T-798"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-790"}
+#expect ended 1
+{"type":"user","message":{"role":"user","content":"<task-notification><task-id>ag1</task-id><status>completed</status></task-notification>"},"timestamp":"T-700"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-690"}
+#expect ended 0
+# a watch counts until it ends or runs out; stopping a task finishes it
+{"type":"user","message":{"role":"user","content":"Watch it"},"timestamp":"T-600"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Monitor","input":{}}]},"timestamp":"T-599"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"Monitor started (task mon1, expires in 30m)"}]},"timestamp":"T-598"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Monitor","input":{}}]},"timestamp":"T-597"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"Monitor started (task mon2, expires in 5m)"}]},"timestamp":"T-596"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-590"}
+#expect ended 1
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"TaskStop","input":{}}]},"timestamp":"T-500"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"Successfully stopped task: mon1"}]},"timestamp":"T-499"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-490"}
+#expect ended 0
+# launches older than 6 hours don't count
+{"type":"user","message":{"role":"user","content":"Old"},"timestamp":"T-30000"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Bash","input":{}}]},"timestamp":"T-29990"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"Command running in background with ID: old1"}]},"timestamp":"T-29989"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-29980"}
+#expect ended 0

@@ -1,0 +1,13 @@
+# A plain turn: working while it replies, done when it ends; an interrupted reply is done too
+{"type":"custom-title","customTitle":"Test basic","sessionId":"x"}
+{"type":"user","message":{"role":"user","content":"Fix the bug"},"timestamp":"T-600"}
+#expect working 0
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Bash","input":{"command":"ls"}}]},"timestamp":"T-590"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"ok"}]},"timestamp":"T-589"}
+#expect working 0
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-580"}
+#expect ended 0
+{"type":"user","message":{"role":"user","content":"Another thing"},"timestamp":"T-500"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Bash","input":{}}]},"timestamp":"T-499"}
+{"type":"user","message":{"role":"user","content":"[Request interrupted by user]"},"timestamp":"T-490"}
+#expect ended 0

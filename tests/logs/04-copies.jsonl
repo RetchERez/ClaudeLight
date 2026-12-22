@@ -1,0 +1,11 @@
+# Full-conversation copies (api-request-blob) never count: not their old questions, not their old launches (1.6, 1.8)
+{"type":"custom-title","customTitle":"Test copies","sessionId":"x"}
+{"type":"user","message":{"role":"user","content":"Hello"},"timestamp":"T-300"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-290"}
+#expect ended 0
+{"type":"api-request-blob","data":"{\"type\":\"assistant\",\"message\":{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"name\":\"mcp__ccd_turn__wrap_up\",\"input\":{\"ask\":\"Old question?\"}}]}} Command running in background with ID: blob1"}
+#expect ended 0
+# undated lines don't start background work either
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"Command running in background with ID: nodate1"}]}}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-200"}
+#expect ended 0

@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 
 $asm = [Reflection.Assembly]::LoadFrom($Exe)
-$pet = $asm.GetType("ClaudeLight.LightContext").GetMethod("PetBitmap")
+$pet = $asm.GetType("ClaudeAlert.AlertContext").GetMethod("PetBitmap", [Type[]]@([Drawing.Color], [Drawing.Color], [Drawing.Color], [int]))
 $black = [Drawing.Color]::Black; $white = [Drawing.Color]::White
 $yellow = [Drawing.Color]::FromArgb(255, 210, 0)
 $green  = [Drawing.Color]::FromArgb(70, 196, 96)

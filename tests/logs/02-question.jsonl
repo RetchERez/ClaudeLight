@@ -1,0 +1,32 @@
+# A reply that ends with a question is red until you answer, even while agents report in (1.7, 1.8)
+{"type":"custom-title","customTitle":"Test question","sessionId":"x"}
+{"type":"user","message":{"role":"user","content":"Ship it"},"timestamp":"T-900"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Read","input":{}}]},"timestamp":"T-890"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"file"}]},"timestamp":"T-889"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"mcp__ccd_turn__wrap_up","input":{"recap":"Built.","ask":"Publish v1.0?"}}]},"timestamp":"T-880"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"Shown."}]},"timestamp":"T-879"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-878"}
+#expect needs 0
+{"type":"user","message":{"role":"user","content":"<task-notification><task-id>zz1</task-id><status>completed</status></task-notification>"},"timestamp":"T-800"}
+#expect needs 0
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Bash","input":{}}]},"timestamp":"T-799"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"ok"}]},"timestamp":"T-798"}
+#expect needs 0
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-790"}
+#expect needs 0
+{"type":"user","message":{"role":"user","content":"Yes, publish"},"timestamp":"T-700"}
+#expect working 0
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"mcp__ccd_turn__wrap_up","input":{"recap":"Published."}}]},"timestamp":"T-690"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"Shown."}]},"timestamp":"T-689"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-688"}
+#expect ended 0
+# Claude's own question card
+{"type":"user","message":{"role":"user","content":"Pick one"},"timestamp":"T-600"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"AskUserQuestion","input":{"questions":[]}}]},"timestamp":"T-590"}
+#expect needs 0
+# A blocking question
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"answered"}]},"timestamp":"T-500"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"mcp__ccd_turn__wrap_up","input":{"recap":"Stuck.","blocked":true,"ask":"Which folder?"}}]},"timestamp":"T-490"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"Shown."}]},"timestamp":"T-489"}
+{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},"timestamp":"T-488"}
+#expect needs 0
