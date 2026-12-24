@@ -42,6 +42,24 @@ To update, download the new ClaudeAlert.exe and run it the same way; your settin
 
 **Windows 11:** go to Settings > Personalization > Taskbar > Other system tray icons and turn on Claude Alert.
 
+## Ulanzi deck (optional)
+
+If you have a Ulanzi stream deck, your sessions can live on its keys too, with the same pets and colors as the taskbar.
+
+![Sessions on deck keys](assets/deck.png)
+
+1. Install Claude Alert 2.3.0 or newer
+2. Download **ClaudeAlert-Ulanzi-plugin.zip** from the [latest release](../../releases/latest) and unzip it into `%APPDATA%\Ulanzi\UlanziDeck\Plugins`, so that folder contains `com.ulanzi.claudealert.ulanziPlugin`
+3. Close Ulanzi Studio completely (also from the tray) and open it again
+4. Drag **Claude session** onto as many keys as you like
+
+- Keys fill up from the top left, in taskbar order; spare keys stay dark
+- Press a key to open that session in Claude
+- With more sessions than keys, the red and yellow ones go first
+- To remove it, delete that plugin folder and restart Ulanzi Studio
+
+Tested on a D200X with Ulanzi Studio 3.5.10. The plugin is unofficial and not made by Ulanzi either.
+
 ## Uninstall
 
 Settings > Apps > **Claude Alert** > Uninstall, or right-click a pet > **Uninstall Claude Alert...**. This removes the app, its startup entry, its Start menu shortcut and its settings.
@@ -64,7 +82,7 @@ The Claude desktop app has no plugin or status API, so Claude Alert uses two sou
 - Everything stays on your PC; it makes no network connections and sends nothing anywhere
 - From Claude's window it only reads the names of buttons and sidebar entries; from the session logs it only reads each entry's type and time and the session's name, never what was said; it stores none of it (the optional Troubleshooting scan also lists on-screen text that mentions words like Stop or Allow, and saves it only to your Desktop)
 - You can turn the session logs off (Settings > **Update while Claude is minimized**); pets then follow Claude's window only
-- It never clicks anything in Claude, except opening a session when you click its pet
+- It never clicks anything in Claude, except opening a session when you click its pet or press its deck key
 
 ## Privacy
 
@@ -74,6 +92,7 @@ Claude Alert does not collect any data about you or how you use it.
 - No network connections of any kind; it never sends anything anywhere, and the developer receives nothing
 - What it reads (session names and statuses, see How it works) is used only to color the pets and is never saved, except as noted below
 - It keeps three small files on your PC (plus the previous log, log.old.txt), in `%LOCALAPPDATA%\ClaudeAlert`: your settings, the list of session names that have pets, and a short log of pet color changes and clicks (with session names) for troubleshooting; they never leave your PC, and uninstalling deletes them
+- With the Ulanzi plugin installed, it also keeps `deck.json` there (the session names and key pictures), and the plugin writes `deck-open.txt` for a moment when you press a key; the plugin talks only to Ulanzi Studio on the same PC (127.0.0.1)
 
 ## Options
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0 (2026-12-24)
+
+- New: your sessions on a Ulanzi stream deck, with an optional plugin; each key shows a session's pet with its name, in the same colors, pulsing and blinking like the taskbar; press a key to open that session
+- Nothing changes if you don't use it: without the plugin, Claude Alert doesn't write any of the deck's files
+
 ## 2.2.0 (2026-12-21)
 
 - Fixed: a pet could turn green while its session was still running a background task; 2.1.0 mistook many current sessions for earlier ones (their logs name themselves among the sessions they continue) and stopped reading their logs; a log now only counts as an earlier session when another, newer log continues it

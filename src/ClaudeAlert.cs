@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Alert")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("2.2.0.0")]
-[assembly: AssemblyFileVersion("2.2.0.0")]
-[assembly: AssemblyInformationalVersion("2.2.0")]
+[assembly: AssemblyVersion("2.3.0.0")]
+[assembly: AssemblyFileVersion("2.3.0.0")]
+[assembly: AssemblyInformationalVersion("2.3.0")]
 
 namespace ClaudeAlert
 {
     static class Program
     {
-        public const string Version = "2.2.0";
+        public const string Version = "2.3.0";
         public const string QuitEventName = "Local\\ClaudeAlertQuit";
         public const string HelloEventName = "Local\\ClaudeAlertHello";
         public const string MutexName = "Local\\ClaudeAlertDesktopTray";
@@ -1147,6 +1147,8 @@ namespace ClaudeAlert
 
     static class Native
     {
+        [DllImport("user32.dll")]
+        public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -2253,9 +2255,7 @@ namespace ClaudeAlert
             iconKey = IconKey();
             bool hc = settings.Colors == "contrast";
             Color black = Color.Black, white = Color.White;
-            Color work = Color.FromArgb(255, 210, 0);
-            Color need = hc ? Color.FromArgb(214, 64, 204) : Color.FromArgb(232, 52, 52);
-            Color done = hc ? Color.FromArgb(52, 120, 246) : Color.FromArgb(70, 196, 96);
+            Color work = PetColor("working", hc), need = PetColor("needs", hc), done = PetColor("done", hc);
             List<Icon> old = new List<Icon>(icons.Values);
             foreach (Icon i in pulse) if (i != null) old.Add(i);
             foreach (Icon i in pulseRed) if (i != null) old.Add(i);
@@ -2310,6 +2310,7 @@ namespace ClaudeAlert
         void Animate()
         {
             clockTick++;
+            DeckTick();
             // Every 30 s: refresh the "for 4 min" / "12 min ago" part of each hover text.
             if (clockTick % 300 == 0) foreach (SessionPet p in pets) if (p.Active && p.Icon.Visible) SetPetTip(p);
             // Every 10 s, if turned on: repeat the "done" chime while a finished session hasn't been looked at.
@@ -2406,6 +2407,168 @@ namespace ClaudeAlert
                     }
             }
             return bmp;
+        }
+
+        // ---- Ulanzi deck (optional) ------------------------------------------------------------
+        // With the Claude Alert plugin for Ulanzi Studio installed, the pets also show on the deck's keys. The two
+        // only share files in Claude Alert's own folder: deck.json (the pets, written when something changes) and
+        // deck-open.txt (the session whose key was pressed). Without the plugin, neither is written or read.
+        bool deckOn = false;
+        string deckLast = "";
+        static string DeckFile { get { return Path.Combine(Settings.Dir, "deck.json"); } }
+        static string DeckOpenFile { get { return Path.Combine(Settings.Dir, "deck-open.txt"); } }
+        static string DeckPlugin
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    @"Ulanzi\UlanziDeck\Plugins\com.ulanzi.claudealert.ulanziPlugin");
+            }
+        }
+
+        void DeckTick()
+        {
+            if (clockTick % 100 == 1) deckOn = Directory.Exists(DeckPlugin);
+            if (!deckOn) return;
+            if (clockTick % 5 == 0) WriteDeck(false);
+            try
+            {
+                if (!File.Exists(DeckOpenFile)) return;
+                bool fresh = (DateTime.UtcNow - File.GetLastWriteTimeUtc(DeckOpenFile)).TotalSeconds < 10;
+                string title = File.ReadAllText(DeckOpenFile, Encoding.UTF8).Trim();
+                File.Delete(DeckOpenFile);
+                if (!fresh) return;
+                foreach (SessionPet p in pets)
+                    if (p.Active && p.Title == title)
+                    {
+                        Log.Write("deck: key pressed");
+                        // Windows only lets the program that got the last input bring a window forward. The key press
+                        // went to the deck, so send an empty mouse event (it moves and clicks nothing) first.
+                        Native.mouse_event(0x0001, 0, 0, 0, UIntPtr.Zero);
+                        OpenPet(p);
+                        break;
+                    }
+            }
+            catch (IOException) { }                   // still being written: next tick
+            catch (UnauthorizedAccessException) { }
+        }
+
+        void WriteDeck(bool closing)
+        {
+            string json = DeckJson(closing);
+            if (json == deckLast) return;
+            try { SafeFile.Write(DeckFile, json); deckLast = json; }
+            catch { }   // being read right now: next tick
+        }
+
+        string DeckJson(bool closing)
+        {
+            bool hc = settings.Colors == "contrast";
+            StringBuilder sb = new StringBuilder("{\"running\":" + (closing ? "false" : "true"));
+            sb.Append(",\"pid\":" + System.Diagnostics.Process.GetCurrentProcess().Id);
+            sb.Append(",\"claude\":\"" + state + "\",\"contrast\":" + (hc ? "true" : "false") + ",\"pets\":[");
+            // In the order they stand on the taskbar, as far as Windows will say.
+            List<SessionPet> shown = new List<SessionPet>();
+            Dictionary<SessionPet, int> left = new Dictionary<SessionPet, int>();
+            bool placed = true;
+            foreach (SessionPet p in pets)
+                if (!closing && p.Active && p.Icon.Visible && p.State != "" && p.State != "off")
+                {
+                    shown.Add(p); left[p] = IconLeft(p.Icon);
+                    if (left[p] == int.MinValue) placed = false;
+                }
+            if (placed) shown.Sort(delegate (SessionPet a, SessionPet b) { return left[a].CompareTo(left[b]); });
+            for (int i = 0; i < shown.Count; i++)
+            {
+                SessionPet p = shown[i];
+                bool green = p.State == "done" || p.State == "idle";
+                bool busy = p.State == "working" || p.Background > 0;
+                // What IconFor draws: red or yellow while something runs, pulsing if that's on.
+                string color = p.State == "needs" ? "needs" : busy ? "working" : "done";
+                sb.Append((i > 0 ? "," : "") + "{\"title\":" + JsonText(p.Title) + ",\"name\":" + JsonText(ShortTitle(p.Title)));
+                bool pulsing = busy && settings.PulseWorking, blinking = green && !busy && p.Unseen && settings.BlinkDone;
+                sb.Append(",\"color\":\"" + color + "\",\"pulse\":" + (pulsing ? "true" : "false") + ",\"blink\":" + (blinking ? "true" : "false"));
+                sb.Append(",\"frames\":" + DeckFrames(ShortTitle(p.Title), color, pulsing, blinking, hc) + "}");
+            }
+            return sb.Append("]}").ToString();
+        }
+
+        // The pictures for one key, as a JSON list of base64 PNGs. Pulsing: 7 brightness steps, bright to dark (the
+        // plugin plays them there and back). Otherwise one picture, plus the white one if it blinks.
+        Dictionary<string, string> deckFrames = new Dictionary<string, string>();
+        string DeckFrames(string name, string color, bool pulsing, bool blinking, bool hc)
+        {
+            string key = color + (pulsing ? "P" : "") + (blinking ? "B" : "") + (hc ? "C" : "") + "|" + name, got;
+            if (deckFrames.TryGetValue(key, out got)) return got;
+            if (deckFrames.Count > 100) deckFrames.Clear();
+            Color c = PetColor(color, hc);
+            List<string> pics = new List<string>();
+            if (pulsing) for (int i = 0; i < 7; i++) pics.Add(KeyPng(name, Dim(c, 0.7 + 0.3 * Math.Cos(Math.PI * i / 6))));
+            else pics.Add(KeyPng(name, c));
+            if (blinking) pics.Add(KeyPng(name, Color.White));
+            return deckFrames[key] = "[\"" + string.Join("\",\"", pics.ToArray()) + "\"]";
+        }
+
+        static Color PetColor(string color, bool hc)
+        {
+            if (color == "working") return Color.FromArgb(255, 210, 0);
+            if (color == "needs") return hc ? Color.FromArgb(214, 64, 204) : Color.FromArgb(232, 52, 52);
+            return hc ? Color.FromArgb(52, 120, 246) : Color.FromArgb(70, 196, 96);
+        }
+
+        static string KeyPng(string name, Color body)
+        {
+            using (Bitmap b = KeyBitmap(name, body, Color.Black))
+            using (MemoryStream m = new MemoryStream())
+            {
+                b.Save(m, System.Drawing.Imaging.ImageFormat.Png);
+                return Convert.ToBase64String(m.ToArray());
+            }
+        }
+
+        // One deck key, 196 x 196: the pet with the project's name under it. "Name (GBA) - V1.0 Release" shows as "Name".
+        public static Bitmap KeyBitmap(string name, Color body, Color eye)
+        {
+            int dash = name.IndexOf(" - ");
+            if (dash > 2) name = name.Substring(0, dash);
+            int par = name.LastIndexOf(" (");
+            if (par > 2 && name.EndsWith(")")) name = name.Substring(0, par);
+            Bitmap bmp = new Bitmap(196, 196, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.FromArgb(31, 30, 29));
+                using (Bitmap pet = PetBitmap(body, eye == Color.White ? Color.White : Color.Black, eye, 144))
+                    g.DrawImage(pet, new Rectangle(26, name.Length > 0 ? -12 : 26, 144, 144));   // the pet sits in the middle of its square
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                using (StringFormat sf = new StringFormat())
+                using (SolidBrush br = new SolidBrush(Color.FromArgb(240, 238, 230)))
+                {
+                    sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
+                    sf.Trimming = StringTrimming.EllipsisCharacter;
+                    RectangleF box = new RectangleF(4, 114, 188, 78);
+                    for (float size = 32; ; size -= 2)
+                        using (Font font = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel))
+                        {
+                            // The biggest size where the name fits in two lines without splitting a word.
+                            bool fits = g.MeasureString(name, font, new SizeF(box.Width, 1000), sf).Height <= box.Height;
+                            foreach (string w in name.Split(' ')) if (g.MeasureString(w, font).Width > box.Width) fits = false;
+                            if (!fits && size > 22) continue;
+                            g.DrawString(name, font, br, box, sf);
+                            break;
+                        }
+                }
+            }
+            return bmp;
+        }
+
+        public static string JsonText(string s)
+        {
+            StringBuilder sb = new StringBuilder("\"");
+            foreach (char c in s)
+                if (c == '"' || c == '\\') sb.Append('\\').Append(c);
+                else if (c < 32) sb.Append("\\u" + ((int)c).ToString("x4"));
+                else sb.Append(c);
+            return sb.Append("\"").ToString();
         }
 
         // Windows strips "&" from tray tooltips twice ("&" vanishes, "&&" shows an underline);
@@ -3374,6 +3537,7 @@ namespace ClaudeAlert
             quitting = true;
             timer.Stop();
             if (anim != null) anim.Stop();
+            if (deckOn) WriteDeck(true);
             foreach (SessionPet p in pets) { p.Icon.Visible = false; p.Icon.Dispose(); }
             tray.Visible = false; tray.Dispose(); ExitThread();
         }

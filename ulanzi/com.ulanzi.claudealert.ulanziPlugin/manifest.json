@@ -1,0 +1,26 @@
+{
+  "Author": "Retch",
+  "Name": "Claude Alert",
+  "Description": "Your Claude sessions as live keys. Needs Claude Alert for Windows. Unofficial, not affiliated with Anthropic.",
+  "Icon": "resources/icon.png",
+  "Version": "1.0.0",
+  "Category": "Claude Alert",
+  "CategoryIcon": "resources/icon.png",
+  "CodePath": "plugin/app.js",
+  "Type": "JavaScript",
+  "UUID": "com.ulanzi.ulanzistudio.claudealert",
+  "Actions": [
+    {
+      "Name": "Claude session",
+      "Icon": "resources/icon.png",
+      "Tooltip": "Shows one Claude session; press to open it. Keys fill up left to right.",
+      "UUID": "com.ulanzi.ulanzistudio.claudealert.session",
+      "state": 0,
+      "States": [ { "Name": "Session", "Image": "resources/blank.png" } ],
+      "SupportedInMultiActions": false,
+      "DisableAutomaticStates": true,
+      "Controllers": [ "Keypad" ]
+    }
+  ],
+  "OS": [ { "Platform": "windows", "MinimumVersion": "10" } ]
+}
