@@ -70,5 +70,22 @@ foreach ($c in $titles) { $checks++; $got = $st.GetMethod('CleanTitle').Invoke($
 # Quiet hours over midnight
 $checks++; if ($st.GetMethod('ParseTime').Invoke($null, @('23:30')) -ne 1410) { $fail++; 'FAIL ParseTime' }
 
+# Spoken alerts: the name that's said, and the volume, rendered to memory (plays nothing)
+$ctx = $asm.GetType('ClaudeAlert.AlertContext')
+foreach ($c in @(@('[Complete] Some Game (GBA) - V1.0 Release', 'Some Game'), @('Plain', 'Plain'))) {
+    $checks++; $got = $ctx.GetMethod('ProjectName', $bf).Invoke($null, @([string]$c[0])); if ($got -ne $c[1]) { $fail++; "FAIL spoken name: '$got'" } }
+$sp = $asm.GetType('ClaudeAlert.Speech')
+function Get-Peak([string]$voice, [int]$vol) {
+    $w = [byte[]]$sp.GetMethod('Render', $bf).Invoke($null, @([string]'Some Game is done', $voice, $vol)); $max = 0
+    for ($i = 46; $i + 1 -lt $w.Length; $i += 2) { $a = [Math]::Abs([int][BitConverter]::ToInt16($w, $i)); if ($a -gt $max) { $max = $a } }
+    $max
+}
+if ($sp.GetMethod('Voices', $bf).Invoke($null, @()).Count -eq 0) { 'No Windows voices here: voice checks skipped' }
+else {
+    $loud = Get-Peak '' 100; $soft = Get-Peak '' 20
+    $checks++; if ($loud -lt 2000 -or $soft -lt 1 -or $soft * 2 -gt $loud) { $fail++; "FAIL voice volume: 100 -> $loud, 20 -> $soft" }
+    $checks++; if ((Get-Peak 'No Such Voice' 100) -lt 2000) { $fail++; 'FAIL a missing voice did not fall back to the default' }
+}
+
 if ($fail -gt 0) { "$fail of $checks checks failed"; exit 1 }
 "All $checks checks passed"

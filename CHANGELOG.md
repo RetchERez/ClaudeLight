@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.0 (2026-12-24)
+
+- New option, off by default: Say alerts out loud; a Windows voice says which session is done or needs you, after the chime or instead of it; pick any voice installed in Windows
+- New volume sliders, one for the sounds and one for the voice; each plays a sample when you let go
+- Quiet hours and Mute this session silence the voice too
+- The settings window scrolls when it doesn't fit on a small screen
+
 ## 2.3.0 (2026-12-24)
 
 - New: your sessions on a Ulanzi stream deck, with an optional plugin; each key shows a session's pet with its name, in the same colors, pulsing and blinking like the taskbar; press a key to open that session

@@ -20,6 +20,7 @@ A little pixel pet by your clock for every Claude session you're working in. Eac
 - Hover a pet to see which session it is, what it's doing and for how long (for example "working for 4 min" or "done 12 min ago")
 - Click a pet to jump straight to that session in Claude
 - Get a pop-up and a soft chime when a session finishes or needs you (only while Claude isn't the window you're in, so it doesn't nag)
+- Have it say alerts out loud, like "My Project is done", if you like (off by default)
 - Right-click any pet for a list of all your sessions and options for that session
 
 ![Hovering a pet shows its session and state](assets/hover.png)
@@ -91,6 +92,7 @@ Claude Alert does not collect any data about you or how you use it.
 - No telemetry, analytics, crash reports, accounts or ads
 - No network connections of any kind; it never sends anything anywhere, and the developer receives nothing
 - What it reads (session names and statuses, see How it works) is used only to color the pets and is never saved, except as noted below
+- Spoken alerts use the voices built into Windows, on your PC
 - It keeps three small files on your PC (plus the previous log, log.old.txt), in `%LOCALAPPDATA%\ClaudeAlert`: your settings, the list of session names that have pets, and a short log of pet color changes and clicks (with session names) for troubleshooting; they never leave your PC, and uninstalling deletes them
 - With the Ulanzi plugin installed, it also keeps `deck.json` there (the session names and key pictures), and the plugin writes `deck-open.txt` for a moment when you press a key; the plugin talks only to Ulanzi Studio on the same PC (127.0.0.1)
 
@@ -100,7 +102,7 @@ Right-click any pet:
 
 - **Sessions**: every session with a pet, in its color, with what it's doing and for how long; click one to open it in Claude; pets you closed are listed too, and clicking one shows it again
 - **Close this pet**: hides just that pet until its session changes state, for example starts working again
-- **Mute this session**: keeps the pet and its colors, but no pop-ups or sounds for that session
+- **Mute this session**: keeps the pet and its colors, but no pop-ups, sounds or voice for that session
 - **Keep this pet**: **Remove finished (green) pets** leaves it alone
 - **Remove finished (green) pets**
 - **Settings...**: opens the settings window
@@ -109,7 +111,7 @@ Right-click any pet:
 The settings window (changes are saved right away):
 
 - **General:** Start with Windows (on by default); on Windows 10, Keep all pets on the taskbar
-- **Alerts:** pop-ups; sounds (a soft two-note chime when a session is done, a brighter double chime when one needs you); only alert when Claude isn't the active window; repeat the done sound every 10 seconds until you look (off by default); quiet hours, with no sounds between two times you pick (off by default); unmute all sessions
+- **Alerts:** pop-ups; sounds (a soft two-note chime when a session is done, a brighter double chime when one needs you); only alert when Claude isn't the active window; repeat the done sound every 10 seconds until you look (off by default); say alerts out loud (off by default), with a choice of the voices installed in Windows; separate volume sliders for the sounds and the voice; quiet hours, with no sounds or voice between two times you pick (off by default); unmute all sessions
 - **Look:** colors (Standard or High contrast); pulse while working (on by default); blink when done, until you look at the session (on by default); sort pets by color, red, yellow, green from left to right (off by default; the pets keep their spots on the taskbar and swap sessions instead of jumping around); show the overall pet that sums up all sessions
 - **Reading Claude:** update while Claude is minimized (on by default; reads Claude Code's session logs, see How it works); troubleshooting scan; open the log; open the settings file; uninstall
 

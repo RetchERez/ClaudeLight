@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Alert")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("2.3.0.0")]
-[assembly: AssemblyFileVersion("2.3.0.0")]
-[assembly: AssemblyInformationalVersion("2.3.0")]
+[assembly: AssemblyVersion("2.4.0.0")]
+[assembly: AssemblyFileVersion("2.4.0.0")]
+[assembly: AssemblyInformationalVersion("2.4.0")]
 
 namespace ClaudeAlert
 {
     static class Program
     {
-        public const string Version = "2.3.0";
+        public const string Version = "2.4.0";
         public const string QuitEventName = "Local\\ClaudeAlertQuit";
         public const string HelloEventName = "Local\\ClaudeAlertHello";
         public const string MutexName = "Local\\ClaudeAlertDesktopTray";
@@ -687,12 +687,16 @@ namespace ClaudeAlert
     static class Chimes
     {
         static byte[] done, needs;
+        static int volume = 50;   // 0-100; 50 is how loud they've always been
+
+        public static void SetVolume(int v) { if (v != volume) { volume = v; done = null; needs = null; } }
 
         public static void PlayDone() { Play(ref done, new double[] { 783.99, 1046.50 }, 0.13, 0.42); }    // G5 -> C6
         public static void PlayNeeds() { Play(ref needs, new double[] { 1174.66, 1174.66 }, 0.16, 0.30); } // D6, D6
 
         static void Play(ref byte[] cache, double[] notes, double gap, double ring)
         {
+            if (volume <= 0) return;
             try
             {
                 if (cache == null) cache = MakeWav(notes, gap, ring);
@@ -710,7 +714,7 @@ namespace ClaudeAlert
         static byte[] MakeWav(double[] notes, double gap, double ring)
         {
             const int rate = 44100;
-            const double volume = 0.22;
+            double loud = 0.44 * volume / 100;
             int total = (int)(rate * (gap * (notes.Length - 1) + ring + 0.05));
             double[] mix = new double[total];
             for (int n = 0; n < notes.Length; n++)
@@ -733,10 +737,87 @@ namespace ClaudeAlert
                 w.Write(Encoding.ASCII.GetBytes("data")); w.Write(total * 2);
                 for (int i = 0; i < total; i++)
                 {
-                    double v = Math.Max(-1.0, Math.Min(1.0, mix[i] * volume));
+                    double v = Math.Max(-1.0, Math.Min(1.0, mix[i] * loud));
                     w.Write((short)(v * 32767));
                 }
                 w.Flush();
+                return ms.ToArray();
+            }
+        }
+    }
+
+    // Says alerts out loud ("My Project is done") with the voices built into Windows; nothing goes online.
+    // One at a time, in order, on a background thread.
+    static class Speech
+    {
+        class Line { public string Text, Voice; public int Volume, DelayMs; public DateTime At; }
+        static readonly Queue<Line> lines = new Queue<Line>();
+        static bool talking = false;
+
+        // { name as Windows knows it, name to show }
+        public static List<string[]> Voices()
+        {
+            List<string[]> l = new List<string[]>();
+            try
+            {
+                using (System.Speech.Synthesis.SpeechSynthesizer s = new System.Speech.Synthesis.SpeechSynthesizer())
+                    foreach (System.Speech.Synthesis.InstalledVoice v in s.GetInstalledVoices())
+                        if (v.Enabled)
+                            l.Add(new string[] { v.VoiceInfo.Name, v.VoiceInfo.Name.Replace("Microsoft ", "").Replace(" Desktop", "") +
+                                " (" + v.VoiceInfo.Gender.ToString().ToLowerInvariant() + ", " + v.VoiceInfo.Culture.Name + ")" });
+            }
+            catch (Exception ex) { Log.Write("voice: " + ex.Message); }
+            return l;
+        }
+
+        // delayMs leaves room for a chime first. replace: drop what's still waiting (for previews).
+        public static void Say(string text, string voice, int volume, int delayMs, bool replace)
+        {
+            if (volume <= 0) return;
+            Line n = new Line(); n.Text = text; n.Voice = voice; n.Volume = volume; n.DelayMs = delayMs; n.At = DateTime.UtcNow;
+            lock (lines)
+            {
+                if (replace) lines.Clear();
+                lines.Enqueue(n);
+                if (talking) return;
+                talking = true;
+            }
+            Thread t = new Thread(Talk); t.IsBackground = true; t.Start();
+        }
+
+        static void Talk()
+        {
+            while (true)
+            {
+                Line n;
+                lock (lines)
+                {
+                    if (lines.Count == 0) { talking = false; return; }
+                    n = lines.Dequeue();
+                }
+                if ((DateTime.UtcNow - n.At).TotalSeconds > 30) continue;   // old news by now
+                try
+                {
+                    byte[] wav = Render(n.Text, n.Voice, n.Volume);
+                    int wait = n.DelayMs - (int)(DateTime.UtcNow - n.At).TotalMilliseconds;
+                    if (wait > 0) Thread.Sleep(wait);
+                    using (MemoryStream ms = new MemoryStream(wav)) using (System.Media.SoundPlayer sp = new System.Media.SoundPlayer(ms)) sp.PlaySync();
+                }
+                catch (Exception ex) { Log.Write("voice: " + ex.Message); }
+            }
+        }
+
+        // The spoken text as a WAV. A voice that's no longer installed falls back to Windows' default one.
+        public static byte[] Render(string text, string voice, int volume)
+        {
+            using (MemoryStream ms = new MemoryStream())
+            using (System.Speech.Synthesis.SpeechSynthesizer s = new System.Speech.Synthesis.SpeechSynthesizer())
+            {
+                if (voice.Length > 0) try { s.SelectVoice(voice); } catch (ArgumentException) { }
+                s.Volume = volume;
+                s.SetOutputToWaveStream(ms);
+                s.Speak(text);
+                s.SetOutputToNull();   // finishes the WAV header
                 return ms.ToArray();
             }
         }
@@ -1203,6 +1284,9 @@ namespace ClaudeAlert
         public bool ReadSessionLogs = true; // also read Claude Code's session log files, which keep updating while Claude is minimized
         public bool SortPets = false;        // keep pets in color order: red, yellow, green (left to right)
         public bool RepeatDoneSound = false; // repeat the "done" chime every 10 s until you look at the finished session
+        public bool Speak = false;           // say alerts out loud
+        public string Voice = "";            // a Windows voice by name; empty = Windows' default
+        public int VoiceVolume = 80, ChimeVolume = 50;   // 0-100
         public string Colors = "standard";   // standard (yellow / red / green) or contrast (yellow / magenta / blue)
         public bool QuietHours = false;      // no chimes between QuietFrom and QuietTo
         public string QuietFrom = "23:00", QuietTo = "08:00";
@@ -1228,6 +1312,7 @@ namespace ClaudeAlert
             return a < b ? now >= a && now < b : now >= a || now < b;   // over midnight
         }
 
+        public bool SpeakNow() { return Speak && !InQuietHours(); }
         public bool ChimeNow() { return Sounds && !InQuietHours(); }
 
         public static bool InList(string[] list, string title)
@@ -1293,6 +1378,10 @@ namespace ClaudeAlert
                         case "blinkdone": s.BlinkDone = on; break;
                         case "readsessionlogs": s.ReadSessionLogs = on; break;
                         case "repeatdonesound": s.RepeatDoneSound = on; break;
+                        case "speak": s.Speak = on; break;
+                        case "voice": s.Voice = v; break;
+                        case "voicevolume": if (int.TryParse(v, out n)) s.VoiceVolume = Math.Max(0, Math.Min(100, n)); break;
+                        case "chimevolume": if (int.TryParse(v, out n)) s.ChimeVolume = Math.Max(0, Math.Min(100, n)); break;
                         case "sortpets": s.SortPets = on; break;
                         case "colors": s.Colors = v.ToLowerInvariant() == "contrast" ? "contrast" : "standard"; break;
                         case "marks": break;   // only in unreleased 2.0 test builds
@@ -1326,7 +1415,7 @@ namespace ClaudeAlert
                     if (lists.TryGetValue("nr", out l)) s.NeedsRows = l;
                     if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
                     // Write back any options this file doesn't list yet, so every option can be seen and edited.
-                    foreach (string key in new string[] { "pulseworking", "blinkdone", "readsessionlogs", "repeatdonesound", "sortpets", "colors", "quiethours", "greenafterseconds", "fullwalkseconds", "mainpet" })
+                    foreach (string key in new string[] { "pulseworking", "blinkdone", "readsessionlogs", "repeatdonesound", "speak", "voice", "voicevolume", "chimevolume", "sortpets", "colors", "quiethours", "greenafterseconds", "fullwalkseconds", "mainpet" })
                         if (!seen.Contains(key)) { s.Save(); break; }
                 }
                 else
@@ -1369,6 +1458,10 @@ namespace ClaudeAlert
                 sb.AppendLine("BlinkDone=" + (BlinkDone ? "1" : "0"));
                 sb.AppendLine("ReadSessionLogs=" + (ReadSessionLogs ? "1" : "0"));
                 sb.AppendLine("RepeatDoneSound=" + (RepeatDoneSound ? "1" : "0"));
+                sb.AppendLine("Speak=" + (Speak ? "1" : "0"));
+                sb.AppendLine("Voice=" + Voice);
+                sb.AppendLine("VoiceVolume=" + VoiceVolume);
+                sb.AppendLine("ChimeVolume=" + ChimeVolume);
                 sb.AppendLine("SortPets=" + (SortPets ? "1" : "0"));
                 sb.AppendLine("Colors=" + Colors);
                 sb.AppendLine("QuietHours=" + (QuietHours ? "1" : "0"));
@@ -2316,7 +2409,7 @@ namespace ClaudeAlert
             // Every 10 s, if turned on: repeat the "done" chime while a finished session hasn't been looked at.
             if (clockTick % 100 == 0 && settings.ChimeNow() && settings.RepeatDoneSound)
                 foreach (SessionPet p in pets)
-                    if (p.Active && !Settings.InList(settings.Muted, p.Title) && p.Unseen && p.Background == 0 && (p.State == "done" || p.State == "idle")) { Chimes.PlayDone(); break; }
+                    if (p.Active && !Settings.InList(settings.Muted, p.Title) && p.Unseen && p.Background == 0 && (p.State == "done" || p.State == "idle")) { Chimes.SetVolume(settings.ChimeVolume); Chimes.PlayDone(); break; }
             if (clockTick % 10 == 0 && settings.SortPets) SortPetsByColor();
             bool on = settings.PulseWorking || settings.BlinkDone;
             if (!on && !animShown) return;   // nothing animating and nothing to put back
@@ -2529,10 +2622,7 @@ namespace ClaudeAlert
         // One deck key, 196 x 196: the pet with the project's name under it. "Name (GBA) - V1.0 Release" shows as "Name".
         public static Bitmap KeyBitmap(string name, Color body, Color eye)
         {
-            int dash = name.IndexOf(" - ");
-            if (dash > 2) name = name.Substring(0, dash);
-            int par = name.LastIndexOf(" (");
-            if (par > 2 && name.EndsWith(")")) name = name.Substring(0, par);
+            name = ProjectName(name);
             Bitmap bmp = new Bitmap(196, 196, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(bmp))
             {
@@ -3027,13 +3117,32 @@ namespace ClaudeAlert
         {
             if (title.Length > 63) title = title.Substring(0, 60) + "...";
             if (Settings.InList(settings.Muted, p.Title)) { Log.Write("alert: \"" + p.Title + "\" is muted"); return; }
-            if (settings.ChimeNow()) { if (urgent) Chimes.PlayNeeds(); else Chimes.PlayDone(); }
+            Sound(ProjectName(p.Title) + (urgent ? " needs you" : " is done"), urgent);
             if (settings.Popups)
             {
                 // Windows shows a balloon from the icon that raised it; a hidden pet can't, so use the main one.
                 NotifyIcon from = p.Icon.Visible ? p.Icon : BalloonIcon();
                 Balloon.Show(from, title, text, urgent);
             }
+        }
+
+        // The chime, then the voice, whichever are on.
+        void Sound(string say, bool urgent)
+        {
+            bool chime = settings.ChimeNow() && settings.ChimeVolume > 0;
+            if (chime) { Chimes.SetVolume(settings.ChimeVolume); if (urgent) Chimes.PlayNeeds(); else Chimes.PlayDone(); }
+            if (settings.SpeakNow()) Speech.Say(say, settings.Voice, settings.VoiceVolume, chime ? 700 : 0, false);
+        }
+
+        // "[Complete] Name (GBA) - V1.0 Release" -> "Name", for the voice and the deck keys.
+        public static string ProjectName(string title)
+        {
+            string name = ShortTitle(title);
+            int dash = name.IndexOf(" - ");
+            if (dash > 2) name = name.Substring(0, dash);
+            int par = name.LastIndexOf(" (");
+            if (par > 2 && name.EndsWith(")")) name = name.Substring(0, par);
+            return name;
         }
 
         // Session titles start with a label like "[In Progress] ": drop it to keep tooltips short.
@@ -3077,7 +3186,7 @@ namespace ClaudeAlert
 
         void Alert(string title, string text, bool urgent)
         {
-            if (settings.ChimeNow()) { if (urgent) Chimes.PlayNeeds(); else Chimes.PlayDone(); }
+            Sound(title, urgent);
             if (settings.Popups) Balloon.Show(BalloonIcon(), title, text, urgent);
         }
 
@@ -3391,11 +3500,34 @@ namespace ClaudeAlert
 
                 Header("Alerts", false);
                 Box("Pop-up alerts", s.Popups, delegate (bool on) { app.settings.Popups = on; }, true);
-                Box("Sounds", s.Sounds, delegate (bool on) { app.settings.Sounds = on; if (on) Chimes.PlayDone(); }, true);
+                Box("Sounds", s.Sounds, delegate (bool on) { app.settings.Sounds = on; if (on) HearChime(false); }, true);
+                Slider("Sound volume:", s.ChimeVolume, delegate (int v) { app.settings.ChimeVolume = v; }, delegate { HearChime(false); });
                 Box("Only alert when Claude isn't the active window", s.OnlyWhenUnfocused, delegate (bool on) { app.settings.OnlyWhenUnfocused = on; }, true);
                 Box("Repeat the \"done\" sound every 10 seconds until you look", s.RepeatDoneSound, delegate (bool on) { app.settings.RepeatDoneSound = on; }, true);
+                Box("Say alerts out loud", s.Speak, delegate (bool on) { app.settings.Speak = on; if (on) HearVoice("Alerts will be spoken"); }, true);
+                List<string[]> voices = Speech.Voices();
+                FlowLayoutPanel vr = Row();
+                Label vl = new Label(); vl.Text = "Voice:"; vl.AutoSize = true; vl.Margin = new Padding(Px(18), Px(6), Px(4), 0);
+                ComboBox vb = new ComboBox(); vb.DropDownStyle = ComboBoxStyle.DropDownList;
+                vb.Items.Add("Windows default");
+                vb.SelectedIndex = 0;
+                int wide = TextRenderer.MeasureText("Windows default", Font).Width;
+                foreach (string[] v in voices)
+                {
+                    vb.Items.Add(v[1]);
+                    wide = Math.Max(wide, TextRenderer.MeasureText(v[1], Font).Width);
+                    if (v[0] == s.Voice) vb.SelectedIndex = vb.Items.Count - 1;
+                }
+                vb.Width = wide + Px(30);
+                vb.SelectedIndexChanged += delegate
+                {
+                    app.settings.Voice = vb.SelectedIndex > 0 ? voices[vb.SelectedIndex - 1][0] : ""; app.SaveSettings();
+                    HearVoice("Claude Alert is done");
+                };
+                vr.Controls.Add(vl); vr.Controls.Add(vb);
+                Slider("Voice volume:", s.VoiceVolume, delegate (int v) { app.settings.VoiceVolume = v; }, delegate { HearVoice("Claude Alert is done"); });
                 FlowLayoutPanel quiet = Row();
-                CheckBox qb = new CheckBox(); qb.Text = "Quiet hours (no sounds) from"; qb.AutoSize = true; qb.Checked = s.QuietHours;
+                CheckBox qb = new CheckBox(); qb.Text = "Quiet hours (no sounds or voice) from"; qb.AutoSize = true; qb.Checked = s.QuietHours;
                 qb.Margin = new Padding(0, Px(4), 0, 0);
                 DateTimePicker from = TimeBox(s.QuietFrom), to = TimeBox(s.QuietTo);
                 qb.CheckedChanged += delegate { app.settings.QuietHours = qb.Checked; app.SaveSettings(); };
@@ -3403,8 +3535,9 @@ namespace ClaudeAlert
                 to.ValueChanged += delegate { app.settings.QuietTo = to.Value.ToString("HH:mm"); app.SaveSettings(); };
                 Label toLabel = new Label(); toLabel.Text = "to"; toLabel.AutoSize = true; toLabel.Margin = new Padding(Px(4), Px(6), Px(4), 0);
                 quiet.Controls.Add(qb); quiet.Controls.Add(from); quiet.Controls.Add(toLabel); quiet.Controls.Add(to);
-                Buttons(new string[] { "Hear \"done\"", "Hear \"needs you\"" },
-                    new EventHandler[] { delegate { Chimes.PlayDone(); }, delegate { Chimes.PlayNeeds(); } });
+                Buttons(new string[] { "Hear \"done\"", "Hear \"needs you\"" }, new EventHandler[] {
+                    delegate { HearChime(false); if (app.settings.Speak) HearVoice("Claude Alert is done", 700); },
+                    delegate { HearChime(true); if (app.settings.Speak) HearVoice("Claude Alert needs you", 700); } });
                 if (s.Muted.Length > 0)
                 {
                     Button unmute = null;
@@ -3456,6 +3589,14 @@ namespace ClaudeAlert
                 close.Click += delegate { Close(); };
                 col.Controls.Add(close);
                 CancelButton = close; AcceptButton = close;
+                // Too tall for a small screen at high scaling: scroll instead of running off it.
+                int room = Screen.FromPoint(Cursor.Position).WorkingArea.Height - Px(80);
+                Size full = col.PreferredSize;
+                if (full.Height > room)
+                {
+                    col.AutoSize = false; col.AutoScroll = true;
+                    col.Size = new Size(full.Width + SystemInformation.VerticalScrollBarWidth + Px(4), room);
+                }
             }
 
             static int Px(int n) { using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) return (int)Math.Round(n * g.DpiX / 96f); }
@@ -3466,6 +3607,34 @@ namespace ClaudeAlert
                 l.Font = new Font(Font, FontStyle.Bold);
                 l.Margin = new Padding(0, first ? 0 : Px(14), 0, Px(4));
                 col.Controls.Add(l);
+            }
+
+            void HearChime(bool urgent)
+            {
+                Chimes.SetVolume(app.settings.ChimeVolume);
+                if (urgent) Chimes.PlayNeeds(); else Chimes.PlayDone();
+            }
+
+            void HearVoice(string text) { HearVoice(text, 0); }
+            void HearVoice(string text, int delayMs) { Speech.Say(text, app.settings.Voice, app.settings.VoiceVolume, delayMs, true); }
+
+            delegate void NumberSetter(int v);
+
+            // A 0-100 slider. Once it rests for a moment, it saves and plays a sample at the new volume.
+            void Slider(string text, int value, NumberSetter set, MethodInvoker sample)
+            {
+                FlowLayoutPanel r = Row();
+                Label l = new Label(); l.Text = text; l.AutoSize = false; l.TextAlign = ContentAlignment.MiddleLeft;
+                l.Size = new Size(TextRenderer.MeasureText("Sound volume:  ", Font).Width, Px(26)); l.Margin = new Padding(Px(18), 0, 0, 0);
+                TrackBar t = new TrackBar(); t.AutoSize = false; t.Size = new Size(Px(180), Px(26)); t.Margin = new Padding(0);
+                t.Minimum = 0; t.Maximum = 100; t.SmallChange = 5; t.LargeChange = 10; t.TickStyle = TickStyle.None; t.Value = value;
+                t.AccessibleName = text.TrimEnd(':');
+                Label n = new Label(); n.AutoSize = true; n.Text = value + "%"; n.Margin = new Padding(Px(4), Px(5), 0, 0);
+                System.Windows.Forms.Timer rest = new System.Windows.Forms.Timer(); rest.Interval = 400;
+                rest.Tick += delegate { rest.Stop(); app.SaveSettings(); sample(); };
+                t.ValueChanged += delegate { n.Text = t.Value + "%"; set(t.Value); rest.Stop(); rest.Start(); };
+                FormClosed += delegate { if (rest.Enabled) app.SaveSettings(); rest.Dispose(); };
+                r.Controls.Add(l); r.Controls.Add(t); r.Controls.Add(n);
             }
 
             delegate void Setter(bool on);

@@ -13,7 +13,7 @@ New-Item -ItemType Directory -Force $obj, $dist | Out-Null
 
 $common = @('/nologo', '/target:winexe', '/optimize+', '/langversion:5',
     '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:Accessibility.dll', '/r:System.Web.Extensions.dll', '/r:System.Management.dll',
-    "/r:$fw\WPF\UIAutomationClient.dll", "/r:$fw\WPF\UIAutomationTypes.dll", "/r:$fw\WPF\WindowsBase.dll")
+    "/r:$fw\WPF\UIAutomationClient.dll", "/r:$fw\WPF\UIAutomationTypes.dll", "/r:$fw\WPF\WindowsBase.dll", "/r:$fw\WPF\System.Speech.dll")
 $src = Join-Path $root 'src\ClaudeAlert.cs'
 
 function Invoke-Csc([string[]]$extra) {
