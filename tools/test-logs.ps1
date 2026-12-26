@@ -67,6 +67,19 @@ $titles = @(
     @('[Complete] A - V1.2 Release Started by Claude from [Research] B - Check', '[Complete] A - V1.2 Release'),
     @('[In Progress] Plain', '[In Progress] Plain'))
 foreach ($c in $titles) { $checks++; $got = $st.GetMethod('CleanTitle').Invoke($null, @([string]$c[0])); if ($got -ne $c[1]) { $fail++; "FAIL title: '$($c[0])' -> '$got'" } }
+# Statuses in the sidebar, with what Claude may add after them (2.4.1: cloud sessions)
+$defaults = [Activator]::CreateInstance($st)
+$dot = [string][char]0xB7
+foreach ($c in @(@('Some Mod Running', 'working'), @('Some Mod Running Cloud', 'working'), @('Some Mod Awaiting input Cloud', 'needs'), @('Some Mod Unread response Cloud', 'done'),
+        @("Some Mod Running Merged $dot 2 pull requests", 'working'), @('Some Mod Cloud', ''), @('Some Mod', ''))) {
+    $checks++; $got = ''
+    $plain = [string]$st.GetMethod('WithoutBadges').Invoke($null, @([string]$c[0], [string[]]$defaults.RowBadges))
+    foreach ($k in @(@('NeedsRows', 'needs'), @('WorkingRows', 'working'), @('DoneRows', 'done'))) {
+        $list = [string[]]$defaults.($k[0])
+        if ($got -eq '' -and $st.GetMethod('RowMatches').Invoke($null, @($plain, $list))) {
+            $got = $k[1]; $title = $st.GetMethod('RowTitle').Invoke($null, @($plain, $list)); if ($title -ne 'Some Mod') { $got = "title '$title'" } } }
+    if ($got -ne $c[1]) { $fail++; "FAIL row '$($c[0])': expected '$($c[1])', got '$got'" }
+}
 # Quiet hours over midnight
 $checks++; if ($st.GetMethod('ParseTime').Invoke($null, @('23:30')) -ne 1410) { $fail++; 'FAIL ParseTime' }
 

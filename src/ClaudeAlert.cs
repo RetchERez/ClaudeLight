@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Alert")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("2.4.0.0")]
-[assembly: AssemblyFileVersion("2.4.0.0")]
-[assembly: AssemblyInformationalVersion("2.4.0")]
+[assembly: AssemblyVersion("2.4.1.0")]
+[assembly: AssemblyFileVersion("2.4.1.0")]
+[assembly: AssemblyInformationalVersion("2.4.1")]
 
 namespace ClaudeAlert
 {
     static class Program
     {
-        public const string Version = "2.4.0";
+        public const string Version = "2.4.1";
         public const string QuitEventName = "Local\\ClaudeAlertQuit";
         public const string HelloEventName = "Local\\ClaudeAlertHello";
         public const string MutexName = "Local\\ClaudeAlertDesktopTray";
@@ -1277,6 +1277,9 @@ namespace ClaudeAlert
         // "Awaiting input" seen while a question card was open; a finished session says "Unread response" (= green).
         public string[] NeedsRows = new string[] { "Awaiting*", "Needs input", "Needs approval", "Waiting for you" };
         public string[] DoneRows = new string[] { "Unread response" };
+        // What Claude adds after the status: a session running in the cloud (started from a phone, say) is
+        // "<title> Running Cloud".
+        public string[] RowBadges = new string[] { "Cloud" };
         public bool SessionPets = true;   // one extra pet per busy / waiting / finished session
         public bool MainPet = false;      // the overall pet; shown anyway while there are no session pets
         public bool PulseWorking = true;  // yellow pets fade bright to dark and back while their session works
@@ -1402,6 +1405,7 @@ namespace ClaudeAlert
                         case "workingbuttons": lists["wb"] = SplitList(v); break;
                         case "workingrows": lists["wr"] = SplitList(v); break;
                         case "needsbuttons": lists["nb"] = SplitList(v); break;
+                        case "rowbadges": s.RowBadges = SplitList(v); break;
                         case "needsrows": lists["nr"] = SplitList(v); break;
                     }
                 }
@@ -1415,7 +1419,7 @@ namespace ClaudeAlert
                     if (lists.TryGetValue("nr", out l)) s.NeedsRows = l;
                     if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
                     // Write back any options this file doesn't list yet, so every option can be seen and edited.
-                    foreach (string key in new string[] { "pulseworking", "blinkdone", "readsessionlogs", "repeatdonesound", "speak", "voice", "voicevolume", "chimevolume", "sortpets", "colors", "quiethours", "greenafterseconds", "fullwalkseconds", "mainpet" })
+                    foreach (string key in new string[] { "pulseworking", "blinkdone", "readsessionlogs", "repeatdonesound", "speak", "voice", "voicevolume", "chimevolume", "sortpets", "colors", "quiethours", "greenafterseconds", "fullwalkseconds", "mainpet", "rowbadges" })
                         if (!seen.Contains(key)) { s.Save(); break; }
                 }
                 else
@@ -1481,6 +1485,7 @@ namespace ClaudeAlert
                 sb.AppendLine("NeedsButtons=" + string.Join("|", NeedsButtons));
                 sb.AppendLine("NeedsRows=" + string.Join("|", NeedsRows));
                 sb.AppendLine("DoneRows=" + string.Join("|", DoneRows));
+                sb.AppendLine("RowBadges=" + string.Join("|", RowBadges));
                 SafeFile.Write(FilePath, sb.ToString());
             }
             catch { }
@@ -1497,6 +1502,22 @@ namespace ClaudeAlert
                 else if (string.Equals(name, p, StringComparison.OrdinalIgnoreCase)) return true;
             }
             return false;
+        }
+
+        // Cuts what follows the status in a row's name: badges like "Cloud", and "Merged · 2 pull requests".
+        static readonly System.Text.RegularExpressions.Regex pullRequests =
+            new System.Text.RegularExpressions.Regex(@" (Open|Draft|Merged|Closed) \S \d+ pull requests?$");
+        public static string WithoutBadges(string name, string[] badges)
+        {
+            for (bool cut = true; cut; )
+            {
+                cut = false;
+                foreach (string b in badges)
+                    if (name.EndsWith(" " + b, StringComparison.OrdinalIgnoreCase)) { name = name.Substring(0, name.Length - b.Length - 1); cut = true; }
+                string rest = pullRequests.Replace(name, "");
+                if (rest != name) { name = rest; cut = true; }
+            }
+            return name;
         }
 
         // Sidebar rows are named "<session title> <status>", e.g. "[In Progress] Claude Alert Running".
@@ -1676,12 +1697,13 @@ namespace ClaudeAlert
                     // Rows count even when scrolled out of view in the sidebar.
                     res.RowNames.Add(name);
                     string st = null; string[] pats = null;
-                    if (Settings.RowMatches(name, s.NeedsRows)) { st = "needs"; pats = s.NeedsRows; }
-                    else if (Settings.RowMatches(name, s.WorkingRows)) { st = "working"; pats = s.WorkingRows; }
-                    else if (Settings.RowMatches(name, s.DoneRows)) { st = "done"; pats = s.DoneRows; }
+                    string plain = Settings.WithoutBadges(name, s.RowBadges);
+                    if (Settings.RowMatches(plain, s.NeedsRows)) { st = "needs"; pats = s.NeedsRows; }
+                    else if (Settings.RowMatches(plain, s.WorkingRows)) { st = "working"; pats = s.WorkingRows; }
+                    else if (Settings.RowMatches(plain, s.DoneRows)) { st = "done"; pats = s.DoneRows; }
                     if (st == null) continue;
                     SessionInfo si = new SessionInfo();
-                    si.Row = name; si.Title = Settings.CleanTitle(Settings.RowTitle(name, pats)); si.State = st;
+                    si.Row = name; si.Title = Settings.CleanTitle(Settings.RowTitle(plain, pats)); si.State = st;
                     if (!sessions.ContainsKey(si.Title)) sessions[si.Title] = si;   // a session can be listed twice (pinned + group)
                     continue;
                 }

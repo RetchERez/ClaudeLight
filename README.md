@@ -125,6 +125,8 @@ Settings are kept in `%LOCALAPPDATA%\ClaudeAlert\settings.ini`. Claude Alert rel
 
 **Pets don't update while I'm in Claude's Chat tab.** The per-session pets follow the Code tab's session list; they keep their last color until the list is back in view. The right-click menu tells you when it can't see the list and how old the colors are.
 
+**A cloud session's pet doesn't change while Claude is minimized.** Sessions running in the cloud (for example started from your phone) keep no log on your PC, so Claude Alert can only follow them through Claude's sidebar; their pets catch up when you open Claude again.
+
 **A pet turns green and then yellow again.** A session can stop for a moment between steps while its helpers keep working, and the pet shows that honestly. If you'd rather it waited, set `GreenAfterSeconds` in settings.ini (for example `8`) and pets turn green only after that many quiet seconds.
 
 ## Build from source

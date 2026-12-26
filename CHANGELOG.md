@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1 (2026-12-26)
+
+- Fixed: a session running in the cloud, for example one started from your phone, stayed green while it was working; Claude adds "Cloud" after its status, which Claude Alert didn't expect
+
 ## 2.4.0 (2026-12-24)
 
 - New option, off by default: Say alerts out loud; a Windows voice says which session is done or needs you, after the chime or instead of it; pick any voice installed in Windows
