@@ -1,33 +1,70 @@
-# Claude Alert
-
-A little pixel pet by your clock for every Claude session you're working in. Each one changes color so you can see at a glance which sessions are busy, which are done, and which are waiting on you, without switching to the Claude app.
+<p align="center"><img src="assets/icon.png" width="96" alt="Claude Alert icon"></p>
+<h1 align="center">Claude Alert</h1>
+<p align="center">A little pixel pet by your clock for every Claude session, so you can see which are busy, which are done, and which are waiting on you.</p>
+<p align="center">
+<a href="https://github.com/RetchERez/ClaudeAlert/releases/latest"><img src="https://img.shields.io/github/v/release/RetchERez/ClaudeAlert?label=download" alt="Latest release"></a>
+<a href="https://github.com/RetchERez/ClaudeAlert/actions/workflows/build.yml"><img src="https://github.com/RetchERez/ClaudeAlert/actions/workflows/build.yml/badge.svg?branch=main" alt="Build and test"></a>
+<img src="https://img.shields.io/badge/Windows-10%20%7C%2011-blue" alt="Windows 10 and 11">
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
+</p>
+<p align="center"><a href="#features">Features</a> · <a href="#install">Install</a> · <a href="#ulanzi-deck-optional">Deck</a> · <a href="#options">Options</a> · <a href="#privacy">Privacy</a> · <a href="SECURITY.md">Security</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="CHANGELOG.md">Changelog</a></p>
 
 ![Claude Alert pets, cropped from a real Windows taskbar](assets/taskbar.png)
-
-| Color | Means |
-|---|---|
-| Yellow | That session is replying, or agents and background jobs it started are still running |
-| Red | That session needs you: a question or an approval is waiting; a question that Claude can't continue without stays red until you answer it, even after you've looked; so does a question Claude asks at the end of a reply (the box with answer buttons), until you reply |
-| Green | That session is absolutely done: the reply and everything it started have finished |
-| Black | The Claude desktop app is closed (a single pet stands in for all of them until Claude opens again) |
-
-**High contrast colors:** if red and green are hard to tell apart, pick **High contrast** in Settings: needs you is magenta and done is blue (working stays yellow).
-
-**Pulsing means something is still running:** the reply itself, or agents and background jobs the session started. A pulsing red pet is waiting for you while its agents keep going; solid red means nothing is running. Green never pulses: it only appears once everything has finished.
-
-![The four colors up close](assets/pets.png)
-
-- Hover a pet to see which session it is, what it's doing and for how long (for example "working for 4 min" or "done 12 min ago")
-- Click a pet to jump straight to that session in Claude
-- Get a pop-up and a soft chime when a session finishes or needs you (only while Claude isn't the window you're in, so it doesn't nag)
-- Have it say alerts out loud, like "My Project is done", if you like (off by default)
-- Right-click any pet for a list of all your sessions and options for that session
-
-![Hovering a pet shows its session and state](assets/hover.png)
 
 Made for the **Claude desktop app on Windows** (the Code tab's sessions).
 
 > **Not an official app.** Claude Alert is an independent project; it is not made, endorsed or supported by Anthropic. See [Disclaimer](#disclaimer).
+
+## Features
+
+**See every session at a glance**
+
+- One pet per session on the taskbar, in a color that says what it's doing
+- Knows about agents and background jobs, so a session only turns green when everything it started has finished
+- Follows sessions running in the cloud too, for example ones you started from your phone
+- Keeps up while Claude is minimized
+- Hover a pet to see its session, what it's doing and for how long (for example "working for 4 min")
+
+**Get told when it matters**
+
+- Pop-ups and soft chimes when a session finishes or needs you, only while you're in another window
+- Spoken alerts, like "My Project is done", in any voice installed in Windows (off by default)
+- Separate volume sliders for the chimes and the voice
+- Quiet hours, and mute for single sessions
+
+**Get there in one click**
+
+- Click a pet or its pop-up to open that session in Claude
+- Right-click any pet for a list of all your sessions
+- Put your sessions on the keys of a Ulanzi deck, with live colors; press one to open it
+
+**Make it yours**
+
+- High contrast colors, for when red and green are hard to tell apart
+- Turn pulsing and blinking on or off, sort pets by color, close or keep single pets
+
+**Private and safe**
+
+- Works offline: no networking code, no telemetry, no accounts; every build is checked for it
+- No admin rights needed, and a clean uninstall
+- Open source, built by GitHub from this code, with a signed record you can [check](SECURITY.md#check-your-download)
+
+## What the colors mean
+
+![The four colors up close](assets/pets.png)
+
+| Color | Means |
+|---|---|
+| Yellow | Working: the session is replying, or agents and background jobs it started are still running |
+| Red | Needs you: a question or an approval is waiting |
+| Green | Done: the reply and everything it started have finished |
+| Black | The Claude desktop app is closed (one pet stands in for all of them) |
+
+- **Pulsing means something is still running.** A pulsing red pet is waiting for you while its agents keep going; solid red means nothing is running. Green never pulses
+- A question stays red until you answer it, even after you've looked; that includes a question at the end of a reply (the box with answer buttons)
+- With **High contrast** colors, needs you is magenta and done is blue; working stays yellow
+
+![Hovering a pet shows its session and state](assets/hover.png)
 
 ## Install
 
@@ -73,19 +110,42 @@ Settings > Apps > **Claude Alert** > Uninstall, or right-click a pet > **Uninsta
 - .NET Framework 4.8, which is already part of Windows 10 (version 1903 or newer) and Windows 11
 - The Claude desktop app
 
-Tested on Windows 10 22H2 with Claude desktop 6.28899. Windows 11 should work the same way but hasn't been tested yet; reports are welcome.
+Tested on Windows 10 22H2 with Claude desktop 20.3155. Windows 11 should work the same way but hasn't been tested yet; reports are welcome.
 
-## How it works
+## Options
 
-The Claude desktop app has no plugin or status API, so Claude Alert uses two sources, both on your PC:
+Right-click any pet for its menu; **Settings...** opens the rest.
 
-1. **Claude's window**, read the same way a screen reader does (Windows accessibility). Every couple of seconds it looks at the session list in Claude's sidebar, where each session shows a status such as "Running", "Awaiting input" or "Unread response"
-2. **Claude Code's session logs**: each session writes a log file in `%USERPROFILE%\.claude\projects` as it works, with an entry the moment a reply starts or ends. Claude stops updating its window for accessibility tools while it's minimized, but the logs keep going, so pets still change on time; they turn green within a couple of seconds of a reply finishing, about when Claude's own pop-up notification appears
+<details>
+<summary><b>Everything in the right-click menu</b></summary>
 
-- Everything stays on your PC; it makes no network connections and sends nothing anywhere
-- From Claude's window it only reads the names of buttons and sidebar entries; from the session logs it only reads each entry's type and time and the session's name, never what was said; it stores none of it (the optional Troubleshooting scan also lists on-screen text that mentions words like Stop or Allow, and saves it only to your Desktop)
-- You can turn the session logs off (Settings > **Update while Claude is minimized**); pets then follow Claude's window only
-- It never clicks anything in Claude, except opening a session when you click its pet or press its deck key
+- **Sessions**: every session with a pet, in its color, with what it's doing and for how long; click one to open it in Claude; pets you closed are listed too, and clicking one shows it again
+- **Close this pet**: hides just that pet until its session changes state, for example starts working again
+- **Mute this session**: keeps the pet and its colors, but no pop-ups, sounds or voice for that session
+- **Keep this pet**: **Remove finished (green) pets** leaves it alone
+- **Remove finished (green) pets**
+- **Settings...**: opens the settings window
+- **Exit Claude Alert** asks before closing; Exit and **Uninstall** sit at the top of the menu, away from the cursor, and the options for one pet sit at the bottom, just above **Open Claude**
+
+</details>
+
+<details>
+<summary><b>Everything in the settings window</b></summary>
+
+Changes are saved right away.
+
+- **General:** Start with Windows (on by default); on Windows 10, Keep all pets on the taskbar
+- **Alerts:** pop-ups; sounds (a soft two-note chime when a session is done, a brighter double chime when one needs you); only alert when Claude isn't the active window; repeat the done sound every 10 seconds until you look (off by default); say alerts out loud (off by default), with a choice of the voices installed in Windows; separate volume sliders for the sounds and the voice; quiet hours, with no sounds or voice between two times you pick (off by default); unmute all sessions
+- **Look:** colors (Standard or High contrast); pulse while working (on by default); blink when done, until you look at the session (on by default); sort pets by color, red, yellow, green from left to right (off by default; the pets keep their spots on the taskbar and swap sessions instead of jumping around); show the overall pet that sums up all sessions
+- **Reading Claude:** update while Claude is minimized (on by default; reads Claude Code's session logs, see How it works)
+- **Privacy:** keep session names out of the log (off by default; turning it on also clears the log); clear saved data (the log, the pet list, and which sessions are muted or kept)
+- **Help:** troubleshooting scan; open the log; open the settings file; uninstall
+
+</details>
+
+If Claude updates and Claude Alert can't read Claude's session list afterwards, it tells you once and offers the troubleshooting scan.
+
+Settings are kept in `%LOCALAPPDATA%\ClaudeAlert\settings.ini`. Claude Alert reloads it as soon as you save it.
 
 ## Privacy
 
@@ -100,30 +160,17 @@ Claude Alert does not collect any data about you or how you use it.
 
 What it can and can't do, and what it can't protect you from, is on the [Security](SECURITY.md) page.
 
-## Options
+## How it works
 
-Right-click any pet:
+The Claude desktop app has no plugin or status API, so Claude Alert uses two sources, both on your PC:
 
-- **Sessions**: every session with a pet, in its color, with what it's doing and for how long; click one to open it in Claude; pets you closed are listed too, and clicking one shows it again
-- **Close this pet**: hides just that pet until its session changes state, for example starts working again
-- **Mute this session**: keeps the pet and its colors, but no pop-ups, sounds or voice for that session
-- **Keep this pet**: **Remove finished (green) pets** leaves it alone
-- **Remove finished (green) pets**
-- **Settings...**: opens the settings window
-- **Exit Claude Alert** asks before closing; Exit and **Uninstall** sit at the top of the menu, away from the cursor, and the options for one pet sit at the bottom, just above **Open Claude**
+1. **Claude's window**, read the same way a screen reader does (Windows accessibility). Every couple of seconds it looks at the session list in Claude's sidebar, where each session shows a status such as "Running", "Awaiting input" or "Unread response"
+2. **Claude Code's session logs**: each session writes a log file in `%USERPROFILE%\.claude\projects` as it works, with an entry the moment a reply starts or ends. Claude stops updating its window for accessibility tools while it's minimized, but the logs keep going, so pets still change on time; they turn green within a couple of seconds of a reply finishing, about when Claude's own pop-up notification appears
 
-The settings window (changes are saved right away):
-
-- **General:** Start with Windows (on by default); on Windows 10, Keep all pets on the taskbar
-- **Alerts:** pop-ups; sounds (a soft two-note chime when a session is done, a brighter double chime when one needs you); only alert when Claude isn't the active window; repeat the done sound every 10 seconds until you look (off by default); say alerts out loud (off by default), with a choice of the voices installed in Windows; separate volume sliders for the sounds and the voice; quiet hours, with no sounds or voice between two times you pick (off by default); unmute all sessions
-- **Look:** colors (Standard or High contrast); pulse while working (on by default); blink when done, until you look at the session (on by default); sort pets by color, red, yellow, green from left to right (off by default; the pets keep their spots on the taskbar and swap sessions instead of jumping around); show the overall pet that sums up all sessions
-- **Reading Claude:** update while Claude is minimized (on by default; reads Claude Code's session logs, see How it works)
-- **Privacy:** keep session names out of the log (off by default; turning it on also clears the log); clear saved data (the log, the pet list, and which sessions are muted or kept)
-- **Help:** troubleshooting scan; open the log; open the settings file; uninstall
-
-If Claude updates and Claude Alert can't read Claude's session list afterwards, it tells you once and offers the troubleshooting scan.
-
-Settings are kept in `%LOCALAPPDATA%\ClaudeAlert\settings.ini`. Claude Alert reloads it as soon as you save it.
+- Everything stays on your PC; it makes no network connections and sends nothing anywhere
+- From Claude's window it only reads the names of buttons and sidebar entries; from the session logs it only reads each entry's type and time and the session's name, never what was said; it stores none of it (the optional Troubleshooting scan also lists on-screen text that mentions words like Stop or Allow, and saves it only to your Desktop)
+- You can turn the session logs off (Settings > **Update while Claude is minimized**); pets then follow Claude's window only
+- It never clicks anything in Claude, except opening a session when you click its pet or press its deck key
 
 ## Troubleshooting
 
@@ -148,6 +195,10 @@ This writes `dist\ClaudeAlert.exe`. It also draws the app icon (`assets\ClaudeAl
 Up to version 1.9 this app was called Claude Light; installing Claude Alert replaces it and keeps its settings and pets.
 
 Command-line options: `/install` (install without asking), `/uninstall` (add `/quiet` to skip the prompts), `/quit` (close a running copy), `/portable` (run without installing).
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome; see [CONTRIBUTING](CONTRIBUTING.md).
 
 ## Disclaimer
 

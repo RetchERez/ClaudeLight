@@ -54,6 +54,6 @@ Every build replays recorded session logs, then feeds the app damaged and hostil
 
 ## Report a problem
 
-Please [open an issue](https://github.com/RetchERez/ClaudeAlert/issues). If describing it in public could put others at risk, say only that you found a security problem and leave the details out until we've agreed on a private way to share them.
+For a security problem, use [private reporting](https://github.com/RetchERez/ClaudeAlert/security/advisories/new); only you and the developer can see it. For anything else, please [open an issue](https://github.com/RetchERez/ClaudeAlert/issues).
 
 Fixes go into the newest version; older ones aren't updated.
