@@ -7,6 +7,7 @@ const net = require('net'), fs = require('fs'), path = require('path'), crypto =
 const { spawn } = require('child_process');
 
 const HOST = process.argv[2] || '127.0.0.1', PORT = Number(process.argv[3]) || 3906;
+if (!['127.0.0.1', 'localhost', '::1'].includes(HOST)) { console.error('Claude Alert only talks to this computer.'); process.exit(1); }
 const MAIN = 'com.ulanzi.ulanzistudio.claudealert';
 const LOCAL = process.env.LOCALAPPDATA || '';
 const DIR = process.env.CLAUDEALERT_DIR || path.join(LOCAL, 'ClaudeAlert');
@@ -20,6 +21,7 @@ const keys = new Map();                      // context -> { uuid, key, actionid
 let data = null, stamp = '', step = 0;
 
 // ---- A small WebSocket client (Ulanzi's Node 20 has none built in) ----
+const MAX_MESSAGE = 4 << 20;                 // Studio's messages are a few hundred bytes
 let sock = null, ready = false, buf = Buffer.alloc(0), parts = [];
 function connect() {
   sock = net.connect(PORT, HOST, () => sock.write(
@@ -45,7 +47,7 @@ const send = o => { if (ready) frame(1, Buffer.from(JSON.stringify(o))); };
 function read() {
   if (!ready) {
     const i = buf.indexOf('\r\n\r\n');
-    if (i < 0) return;
+    if (i < 0) return buf.length > 16384 ? sock.destroy() : undefined;
     if (!buf.toString('latin1', 0, 12).endsWith(' 101')) return sock.destroy();
     buf = buf.subarray(i + 4); ready = true;
     send({ code: 0, cmd: 'connected', uuid: MAIN });
@@ -55,6 +57,7 @@ function read() {
     let n = buf[1] & 127, at = 2;
     if (n === 126) { if (buf.length < 4) return; n = buf.readUInt16BE(2); at = 4; }
     else if (n === 127) { if (buf.length < 10) return; n = Number(buf.readBigUInt64BE(2)); at = 10; }
+    if (n > MAX_MESSAGE) return sock.destroy();
     if (buf.length < at + n) return;
     const body = buf.subarray(at, at + n);
     buf = buf.subarray(at + n);
@@ -62,6 +65,7 @@ function read() {
     if (op === 9) { frame(10, body); continue; }
     if (op === 10) continue;
     parts.push(body);
+    if (parts.reduce((s, p) => s + p.length, 0) > MAX_MESSAGE) return sock.destroy();
     if (!fin) continue;
     const text = Buffer.concat(parts).toString('utf8'); parts = [];
     try { onMessage(JSON.parse(text)); } catch (e) { console.error(e); }
@@ -72,13 +76,14 @@ function read() {
 const ctx = m => `${m.uuid}___${m.key}___${m.actionid}`;
 function onMessage(m) {
   // Studio's own messages get an acknowledgement; its replies (which carry a code) don't.
-  if (m.code !== undefined || !m.cmd) return;
+  if (!m || typeof m !== 'object' || m.code !== undefined || !m.cmd) return;
   send({ code: 0, ...m });
   if (m.cmd === 'clear') {
     for (const p of Array.isArray(m.param) ? m.param : []) keys.delete(ctx({ uuid: m.uuid, ...p }));
     return draw();
   }
   if (!m.key || !m.actionid || m.uuid === MAIN) return;
+  if (!keys.has(ctx(m)) && keys.size >= 200) return;
   let k = keys.get(ctx(m));
   if (m.cmd === 'add' || !k) keys.set(ctx(m), k = { uuid: m.uuid, key: m.key, actionid: m.actionid, active: true, sent: '' });
   if (m.cmd === 'setactive') { k.active = m.active !== false && m.active !== 'false'; k.sent = ''; }
@@ -87,7 +92,7 @@ function onMessage(m) {
 }
 
 const place = key => { const [c, r] = String(key).split('_').map(Number); return r * 100 + c; };
-const RANK = { needs: 0, working: 1, done: 2 };
+const RANK = Object.assign(Object.create(null), { needs: 0, working: 1, done: 2 });
 
 // key position -> what it shows. Keys fill left to right, top to bottom, in taskbar order.
 function layout() {
@@ -129,12 +134,23 @@ function press(k) {
 
 // ---- Claude Alert ----
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+// Only what a deck.json from Claude Alert can hold; anything else is left out.
+const PICTURE = /^[A-Za-z0-9+/]+={0,2}$/, MAX_FILE = 32 << 20;
+function checked(d) {
+  if (!d || typeof d !== 'object') return null;
+  const pets = (Array.isArray(d.pets) ? d.pets : []).slice(0, 100).filter(p =>
+    p && typeof p === 'object' && typeof p.title === 'string' && p.title.length <= 1000 && p.color in RANK &&
+    Array.isArray(p.frames) && p.frames.length >= (p.pulse ? 7 : p.blink ? 2 : 1) && p.frames.length <= 8 &&
+    p.frames.every(f => typeof f === 'string' && f.length < 400000 && PICTURE.test(f)));
+  return { running: d.running === true && Number.isInteger(d.pid) && d.pid > 0, pid: d.pid, claude: String(d.claude), pets };
+}
 function load() {
   const file = path.join(DIR, 'deck.json');
   try {
     const st = fs.statSync(file), s = st.mtimeMs + ':' + st.size;
-    if (s !== stamp) { data = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); stamp = s; }
-    if (data.running && step % 20 === 0 && !alive(data.pid)) data.running = false;
+    if (st.size > MAX_FILE) { data = null; stamp = s; return; }
+    if (s !== stamp) { data = checked(JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))); stamp = s; }
+    if (data && data.running && step % 20 === 0 && !alive(data.pid)) data.running = false;
   } catch (e) { if (e.code === 'ENOENT') { data = null; stamp = ''; } }   // caught mid-write: next time
 }
 load();

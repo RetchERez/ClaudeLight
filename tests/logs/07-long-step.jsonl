@@ -1,0 +1,21 @@
+# A long step writes nothing until it is finished; it must not count as done (2.4.2)
+{"type":"custom-title","customTitle":"Test long step","sessionId":"x"}
+{"type":"user","message":{"role":"user","content":"Build it"},"timestamp":"T-900"}
+#open no
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"a","name":"Bash","input":{}},{"type":"tool_use","id":"b","name":"Bash","input":{}}]},"timestamp":"T-890"}
+#open yes
+{"type":"user","message":{"role":"user","content":[{"tool_use_id":"a","type":"tool_result","content":"ok"}]},"timestamp":"T-880"}
+# one of two is still running
+#expect working 0
+#open yes
+{"type":"user","message":{"role":"user","content":"<task-notification><task-id>zz</task-id><status>completed</status></task-notification>"},"timestamp":"T-870"}
+#open yes
+{"type":"user","message":{"role":"user","content":[{"tool_use_id":"b","type":"tool_result","content":"ok"}]},"timestamp":"T-700"}
+#open no
+{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"c","name":"Bash","input":{}}]},"timestamp":"T-690"}
+#open yes
+{"type":"user","message":{"role":"user","content":"[Request interrupted by user for tool use]"},"timestamp":"T-680"}
+#expect ended 0
+#open no
+{"type":"user","message":{"role":"user","content":"Go on"},"timestamp":"T-600"}
+#open no

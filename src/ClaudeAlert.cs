@@ -31,15 +31,17 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Alert")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("2.4.1.0")]
-[assembly: AssemblyFileVersion("2.4.1.0")]
-[assembly: AssemblyInformationalVersion("2.4.1")]
+[assembly: AssemblyVersion("2.7.0.0")]
+[assembly: AssemblyFileVersion("2.7.0.0")]
+[assembly: AssemblyInformationalVersion("2.7.0")]
+// Windows' own DLLs only ever come from the Windows folder, never from the folder the exe was downloaded to.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 namespace ClaudeAlert
 {
     static class Program
     {
-        public const string Version = "2.4.1";
+        public const string Version = "2.7.0";
         public const string QuitEventName = "Local\\ClaudeAlertQuit";
         public const string HelloEventName = "Local\\ClaudeAlertHello";
         public const string MutexName = "Local\\ClaudeAlertDesktopTray";
@@ -83,7 +85,7 @@ namespace ClaudeAlert
             try
             {
                 StringBuilder cmd = new StringBuilder("\"" + Application.ExecutablePath + "\"");
-                foreach (string a in args) cmd.Append(" \"" + a + "\"");
+                foreach (string a in args) if (System.Text.RegularExpressions.Regex.IsMatch(a, "^[/-][A-Za-z]+$")) cmd.Append(" " + a);
                 cmd.Append(" /outside");
                 using (System.Management.ManagementClass mc = new System.Management.ManagementClass("Win32_Process"))
                 {
@@ -97,6 +99,8 @@ namespace ClaudeAlert
         [STAThread]
         static void Main(string[] args)
         {
+            // No text, however odd, may keep a search busy for longer than this.
+            AppDomain.CurrentDomain.SetData("REGEX_DEFAULT_MATCH_TIMEOUT", TimeSpan.FromSeconds(3));
             string cmd = args.Length > 0 ? args[0].TrimStart('/', '-').ToLowerInvariant() : "";
             bool quiet = Array.Exists(args, delegate (string a) { return a.TrimStart('/', '-').ToLowerInvariant() == "quiet"; });
             // Tell Windows we handle display scaling. Without this, at 125% / 150% Windows asks for a 16 px
@@ -154,6 +158,20 @@ namespace ClaudeAlert
             try { File.Replace(tmp, path, null); }
             catch { File.Copy(tmp, path, true); File.Delete(tmp); }
         }
+
+        // The file's text, or null if it's bigger than it could ever honestly be.
+        public static string ReadSmall(string path, int maxBytes)
+        {
+            using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                byte[] buf = new byte[maxBytes + 1];
+                int got = 0, n;
+                while (got < buf.Length && (n = f.Read(buf, got, buf.Length - got)) > 0) got += n;
+                if (got > maxBytes) return null;
+                int skip = got >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF ? 3 : 0;
+                return Encoding.UTF8.GetString(buf, skip, got - skip);
+            }
+        }
     }
 
     // A small text log for troubleshooting: %LOCALAPPDATA%\ClaudeAlert\log.txt (about 200 KB, plus log.old.txt).
@@ -161,8 +179,38 @@ namespace ClaudeAlert
     {
         static readonly object gate = new object();
         public static string FilePath { get { return Path.Combine(Settings.Dir, "log.txt"); } }
+        public static string OldPath { get { return Path.Combine(Settings.Dir, "log.old.txt"); } }
+
+        // With "Keep session names out of the log" on, a session is "session 1", "session 2"... (until a restart).
+        public static volatile bool HideNames = false;
+        static readonly Dictionary<string, int> numbers = new Dictionary<string, int>();
+        public static string Name(string title)
+        {
+            if (!HideNames) return "\"" + title + "\"";
+            lock (gate)
+            {
+                int n;
+                if (!numbers.TryGetValue(title ?? "", out n)) { if (numbers.Count > 5000) numbers.Clear(); numbers[title ?? ""] = n = numbers.Count + 1; }
+                return "session " + n;
+            }
+        }
+
+        // An error's message can hold a path or a name, so it's left out along with the names.
+        public static string Why(Exception ex) { return HideNames ? ex.GetType().Name : ex.GetType().Name + ": " + ex.Message; }
+
+        public static void Clear()
+        {
+            lock (gate)
+            {
+                try { File.Delete(FilePath); } catch { }
+                try { File.Delete(OldPath); } catch { }
+                numbers.Clear();
+            }
+        }
+
         public static void Write(string line)
         {
+            line = Settings.CleanText(line, 1000);   // always one line
             lock (gate)
             {
                 try
@@ -172,9 +220,8 @@ namespace ClaudeAlert
                     if (fi.Exists && fi.Length > 200 * 1024)
                     {
                         // Start a new log; the previous one is kept as log.old.txt (no re-reading of the whole file).
-                        string old = Path.Combine(Settings.Dir, "log.old.txt");
-                        try { File.Delete(old); } catch { }
-                        File.Move(FilePath, old);
+                        try { File.Delete(OldPath); } catch { }
+                        File.Move(FilePath, OldPath);
                     }
                     File.AppendAllText(FilePath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + line + Environment.NewLine, Encoding.UTF8);
                 }
@@ -190,11 +237,12 @@ namespace ClaudeAlert
     {
         // State: working | ended | needs. Background = agents and background commands the session started that
         // haven't reported back yet; while there are any, the session isn't really done.
-        public class Info { public string State; public DateTime WriteUtc; public int Background; public string Id; }
+        public class Info { public string State; public DateTime WriteUtc; public int Background; public string Id; public bool Open; }
         class FileState
         {
             public long Len = -1; public DateTime WriteUtc; public string Title, State;
             public bool Asks;   // the turn ended with a question for you
+            public bool Open; public DateTime OpenAt;   // HasOpenStep's answer for the log as written at OpenAt
             public long Offset;   // how far the background scan has read
             public Dictionary<string, DateTime> Started = new Dictionary<string, DateTime>();
             public Dictionary<string, DateTime> Finished = new Dictionary<string, DateTime>();   // id -> when it last reported back
@@ -256,6 +304,14 @@ namespace ClaudeAlert
                     Info i = new Info(); i.State = fs.State; i.WriteUtc = fs.WriteUtc; i.Background = Pending(fs);
                     // Still going and asking you something: that needs you (red, pulsing while the work runs).
                     if (i.State == "ended" && fs.Asks && i.Background > 0) i.State = "needs";
+                    double age = (DateTime.UtcNow - fs.WriteUtc).TotalSeconds;
+                    // Quiet for a while: one long step (a build, a test run) writes nothing until it's finished.
+                    // Not longer than 15 minutes, and not if Claude was started again since: that step is gone.
+                    if (i.State == "working" && age >= 90 && age < 900 && fs.WriteUtc > Scanner.ClaudeStarted)
+                    {
+                        if (fs.OpenAt != fs.WriteUtc) { fs.Open = HasOpenStep(ReadTail(path, 1024 * 1024).Split('\n')); fs.OpenAt = fs.WriteUtc; }
+                        i.Open = fs.Open;
+                    }
                     result[fs.Title] = i;
                     i.Id = System.IO.Path.GetFileNameWithoutExtension(path);
                 }
@@ -267,7 +323,7 @@ namespace ClaudeAlert
                         { rf = kv.Value; if (IsContinued(continued, rf)) result.Remove(title); break; }
                 }
             }
-            catch (Exception ex) { Log.Write("logs: " + ex.GetType().Name + ": " + ex.Message); }
+            catch (Exception ex) { Log.Write("logs: " + Log.Why(ex)); }
             return result;
         }
 
@@ -313,7 +369,7 @@ namespace ClaudeAlert
                 try { d = json.DeserializeObject(line) as Dictionary<string, object>; } catch { continue; }
                 if (d == null) continue;
                 string type = Str(d, "type");
-                if (type == "custom-title") { if (title == null) title = Str(d, "customTitle"); continue; }
+                if (type == "custom-title") { if (title == null) title = Settings.CleanName(Str(d, "customTitle")); continue; }
                 object side; if (d.TryGetValue("isSidechain", out side) && side is bool && (bool)side) continue;   // a helper agent's step
                 if (state == null) { state = StateOf(type, d); if (state != null) stateLine = i; }
             }
@@ -328,6 +384,30 @@ namespace ClaudeAlert
                 lock (renames) renames[fs.Title] = title;   // renamed: its pet keeps going under the new name
             if (title != null) fs.Title = title;
             if (state != null) fs.State = state;
+        }
+
+        static readonly System.Text.RegularExpressions.Regex rxStep = new System.Text.RegularExpressions.Regex("\"type\":\"tool_use\",\"id\":\"([^\"]+)\"");
+        static readonly System.Text.RegularExpressions.Regex rxResult = new System.Text.RegularExpressions.Regex("\"tool_use_id\":\"([^\"]+)\"");
+
+        // Since your last message, was a step started that has no result yet?
+        static bool HasOpenStep(string[] lines)
+        {
+            HashSet<string> results = new HashSet<string>();
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                string line = lines[i];
+                if (line.Length < 2 || line[0] != '{' || IsCopy(line) || line.IndexOf("\"isSidechain\":true", StringComparison.Ordinal) >= 0) continue;
+                if (line.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) >= 0)
+                {
+                    bool any = false;
+                    foreach (System.Text.RegularExpressions.Match m in rxResult.Matches(line)) { results.Add(m.Groups[1].Value); any = true; }
+                    if (!any && !IsNotice(line)) return false;   // your message: steps before it are over
+                }
+                else if (line.IndexOf("\"type\":\"assistant\"", StringComparison.Ordinal) >= 0)
+                    foreach (System.Text.RegularExpressions.Match m in rxStep.Matches(line))
+                        if (!results.Contains(m.Groups[1].Value)) return true;
+            }
+            return false;
         }
 
         // Within the turn that just ended (back to your last message), did a wrap-up ask you something?
@@ -450,13 +530,11 @@ namespace ClaudeAlert
             try
             {
                 using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                using (StreamReader r = new StreamReader(f, Encoding.UTF8))
                 {
-                    string line;
-                    while ((line = r.ReadLine()) != null)
+                    foreach (string line in NewLines(f, new FileState()))   // a few MB at a time, huge lines skipped
                         if (line.IndexOf("\"custom-title\"", StringComparison.Ordinal) >= 0)
                         {
-                            try { Dictionary<string, object> d = json.DeserializeObject(line) as Dictionary<string, object>; if (d != null) found = Str(d, "customTitle") ?? found; } catch { }
+                            try { Dictionary<string, object> d = json.DeserializeObject(line) as Dictionary<string, object>; if (d != null) found = Settings.CleanName(Str(d, "customTitle")) ?? found; } catch { }
                         }
                 }
             }
@@ -590,7 +668,7 @@ namespace ClaudeAlert
                                 fs.Started[m.Groups[1].Value] = when;
                                 if (m.Groups[2].Success)
                                 {
-                                    double n = double.Parse(m.Groups[2].Value);
+                                    double n = Math.Min(1e6, double.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture));
                                     string u = m.Groups[3].Value;
                                     fs.Expires[m.Groups[1].Value] = when.AddSeconds(u == "h" ? n * 3600 : u == "m" ? n * 60 : n);
                                 }
@@ -662,7 +740,7 @@ namespace ClaudeAlert
                 sessions.TryGetValue(title, out si);
                 // Color = where the conversation stands; Background (agents / jobs still running) makes it pulse.
                 if (si != null && si.State == "needs") { si.Background = info.Background; continue; }   // Claude's red wins
-                bool runningTurn = info.State == "working" && (DateTime.UtcNow - info.WriteUtc).TotalSeconds < 90;
+                bool runningTurn = info.State == "working" && (info.Open || (DateTime.UtcNow - info.WriteUtc).TotalSeconds < 90);
                 string want;
                 if (info.State == "needs") want = "needs";
                 else if (runningTurn || info.Background > 0) want = "working";   // replying, or its agents / jobs still run
@@ -766,7 +844,7 @@ namespace ClaudeAlert
                             l.Add(new string[] { v.VoiceInfo.Name, v.VoiceInfo.Name.Replace("Microsoft ", "").Replace(" Desktop", "") +
                                 " (" + v.VoiceInfo.Gender.ToString().ToLowerInvariant() + ", " + v.VoiceInfo.Culture.Name + ")" });
             }
-            catch (Exception ex) { Log.Write("voice: " + ex.Message); }
+            catch (Exception ex) { Log.Write("voice: " + Log.Why(ex)); }
             return l;
         }
 
@@ -803,7 +881,7 @@ namespace ClaudeAlert
                     if (wait > 0) Thread.Sleep(wait);
                     using (MemoryStream ms = new MemoryStream(wav)) using (System.Media.SoundPlayer sp = new System.Media.SoundPlayer(ms)) sp.PlaySync();
                 }
-                catch (Exception ex) { Log.Write("voice: " + ex.Message); }
+                catch (Exception ex) { Log.Write("voice: " + Log.Why(ex)); }
             }
         }
 
@@ -920,7 +998,7 @@ namespace ClaudeAlert
                 }
                 Log.Write("install: moved over from Claude Light" + (Directory.Exists(OldDir) ? " (its program folder couldn't be removed yet)" : ""));
             }
-            catch (Exception ex) { Log.Write("install: moving from Claude Light: " + ex.Message); }
+            catch (Exception ex) { Log.Write("install: moving from Claude Light: " + Log.Why(ex)); }
             return true;
         }
 
@@ -1009,7 +1087,7 @@ namespace ClaudeAlert
             bool done;
             while (!(done = t.Join(100)) && DateTime.Now < until) Application.DoEvents();   // keeps the progress window painted
             if (!done) Log.Write("install: a step took longer than " + (ms / 1000) + " s");
-            else if (error != null) Log.Write("install: " + error.GetType().Name + ": " + error.Message);
+            else if (error != null) Log.Write("install: " + Log.Why(error));
             return done && error == null;
         }
 
@@ -1165,7 +1243,7 @@ namespace ClaudeAlert
             {
                 if (Directory.Exists(Dir))
                 {
-                    ProcessStartInfo psi = new ProcessStartInfo("cmd.exe",
+                    ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
                         "/c ping 127.0.0.1 -n 3 > nul & rmdir /s /q \"" + Dir + "\"");
                     psi.CreateNoWindow = true;
                     psi.UseShellExecute = false;
@@ -1217,7 +1295,7 @@ namespace ClaudeAlert
                     k.SetValue("EnableAutoTray", 0, RegistryValueKind.DWord);
                 foreach (Process p in Process.GetProcessesByName("explorer")) { try { p.Kill(); p.WaitForExit(5000); } catch { } p.Dispose(); }
                 Thread.Sleep(1500);
-                if (Process.GetProcessesByName("explorer").Length == 0) Process.Start("explorer.exe");
+                if (Process.GetProcessesByName("explorer").Length == 0) Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"));
             }
             catch (Exception ex)
             {
@@ -1295,6 +1373,7 @@ namespace ClaudeAlert
         public string QuietFrom = "23:00", QuietTo = "08:00";
         public string[] Muted = new string[0];   // sessions with no pop-ups or chimes
         public string[] Kept = new string[0];    // sessions whose pets "Remove finished pets" leaves alone
+        public bool HideNames = false;           // keep session names out of log.txt
         public string ClaudeVersion = "";        // the Claude app version last seen, to notice updates
 
         // "23:00" -> minutes after midnight, or -1.
@@ -1342,15 +1421,60 @@ namespace ClaudeAlert
         const int CurrentVersion = 7;   // 5 = scans every 2 s (was 1 s); 7 = green right away (early 1.2 builds waited 20 / 8 s)
         int version = 0;
 
-        public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeAlert"); } }
+        static string testDir = null;   // set only by the tests, so they never touch your real settings
+        public static string Dir { get { return testDir ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeAlert"); } }
         public static string FilePath { get { return Path.Combine(Dir, "settings.ini"); } }
 
         static string[] SplitList(string v)
         {
             List<string> l = new List<string>();
-            foreach (string p in v.Split('|')) { string t = p.Trim(); if (t.Length > 0) l.Add(t); }
+            foreach (string p in v.Split('|')) { string t = p.Trim(); if (t.Length > 0 && l.Count < 500) l.Add(t); }
             return l.ToArray();
         }
+
+        // Words to look for in Claude's window. "*" or a single letter would match everything: those are dropped,
+        // and if nothing usable is left, the built-in list stays.
+        static string[] Words(string v, string[] builtIn)
+        {
+            List<string> l = new List<string>();
+            foreach (string w in SplitList(v)) if (w.TrimEnd('*').Trim().Length >= 2 && w.Length <= 200 && l.Count < 100) l.Add(w);
+            return l.Count > 0 || v.Length == 0 ? l.ToArray() : builtIn;
+        }
+
+        // Session names in a list: "|" separates them, so one inside a name is written as %7C.
+        static string[] Names(string v)
+        {
+            string[] l = SplitList(v);
+            for (int i = 0; i < l.Length; i++) l[i] = CleanName(l[i].Replace("%7C", "|").Replace("%25", "%"));
+            return l;
+        }
+        static string JoinNames(string[] names)
+        {
+            string[] l = new string[names.Length];
+            for (int i = 0; i < l.Length; i++) l[i] = CleanName(names[i]).Replace("%", "%25").Replace("|", "%7C");
+            return string.Join("|", l);
+        }
+
+        // One line of plain text: line breaks and other control characters become spaces (a session's name could
+        // otherwise add lines of its own to settings.ini), and the marks that make text read backwards are dropped.
+        public static string CleanText(string s, int max)
+        {
+            if (s == null) return null;
+            StringBuilder sb = null;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                bool turn = (c >= '\u202A' && c <= '\u202E') || (c >= '\u2066' && c <= '\u2069');
+                bool bad = turn || char.IsControl(c) || c == '\u2028' || c == '\u2029';
+                if (bad && sb == null) sb = new StringBuilder(s, 0, i, s.Length);
+                if (sb != null && !turn) sb.Append(bad ? ' ' : c);
+            }
+            if (sb != null) s = sb.ToString();
+            return s.Length > max ? s.Substring(0, max) : s;
+        }
+        public static string CleanName(string s) { return s == null ? null : CleanText(s, 500).Trim(); }
+
+        static int Between(int n, int min, int max) { return Math.Max(min, Math.Min(max, n)); }
 
         public static Settings Load()
         {
@@ -1358,9 +1482,18 @@ namespace ClaudeAlert
             try
             {
                 if (!File.Exists(FilePath)) { s.version = CurrentVersion; s.Save(); return s; }
+                string text = SafeFile.ReadSmall(FilePath, 1 << 20);
+                if (text == null)
+                {
+                    // Over 1 MB: not something this app wrote. Set it aside and start with the defaults.
+                    string aside = Path.Combine(Dir, "settings.bad.ini");
+                    try { File.Delete(aside); } catch { }
+                    File.Move(FilePath, aside);
+                    s.version = CurrentVersion; s.Save(); return s;
+                }
                 Dictionary<string, string[]> lists = new Dictionary<string, string[]>();
                 HashSet<string> seen = new HashSet<string>();
-                foreach (string raw in File.ReadAllLines(FilePath))
+                foreach (string raw in text.Split('\n'))
                 {
                     string line = raw.Trim();
                     if (line.Length == 0 || line.StartsWith("#") || line.StartsWith(";")) continue;
@@ -1382,7 +1515,7 @@ namespace ClaudeAlert
                         case "readsessionlogs": s.ReadSessionLogs = on; break;
                         case "repeatdonesound": s.RepeatDoneSound = on; break;
                         case "speak": s.Speak = on; break;
-                        case "voice": s.Voice = v; break;
+                        case "voice": s.Voice = CleanText(v, 200); break;
                         case "voicevolume": if (int.TryParse(v, out n)) s.VoiceVolume = Math.Max(0, Math.Min(100, n)); break;
                         case "chimevolume": if (int.TryParse(v, out n)) s.ChimeVolume = Math.Max(0, Math.Min(100, n)); break;
                         case "sortpets": s.SortPets = on; break;
@@ -1391,22 +1524,23 @@ namespace ClaudeAlert
                         case "quiethours": s.QuietHours = on; break;
                         case "quietfrom": if (ParseTime(v) >= 0) s.QuietFrom = v; break;
                         case "quietto": if (ParseTime(v) >= 0) s.QuietTo = v; break;
-                        case "muted": s.Muted = SplitList(v); break;
-                        case "kept": s.Kept = SplitList(v); break;
-                        case "claudeversion": s.ClaudeVersion = v; break;
-                        case "donerows": lists["dr"] = SplitList(v); break;
+                        case "muted": s.Muted = Names(v); break;
+                        case "kept": s.Kept = Names(v); break;
+                        case "hidenames": s.HideNames = on; break;
+                        case "claudeversion": s.ClaudeVersion = CleanText(v, 100); break;
+                        case "donerows": lists["dr"] = Words(v, s.DoneRows); break;
                         case "onlywhenunfocused": s.OnlyWhenUnfocused = on; break;
-                        case "minsecondsfordonepopup": if (int.TryParse(v, out n)) s.MinSecondsForDonePopup = n; break;
-                        case "scanintervalms": if (int.TryParse(v, out n) && n >= 250) s.ScanIntervalMs = n; break;
-                        case "greenafterseconds": if (int.TryParse(v, out n) && n >= 0) s.GreenAfterSeconds = n; break;
-                        case "fullwalkseconds": if (int.TryParse(v, out n) && n >= 15) s.FullWalkSeconds = n; break;
-                        case "processnames": s.ProcessNames = SplitList(v); break;
+                        case "minsecondsfordonepopup": if (int.TryParse(v, out n)) s.MinSecondsForDonePopup = Between(n, 0, 86400); break;
+                        case "scanintervalms": if (int.TryParse(v, out n) && n >= 250) s.ScanIntervalMs = Between(n, 250, 60000); break;
+                        case "greenafterseconds": if (int.TryParse(v, out n) && n >= 0) s.GreenAfterSeconds = Between(n, 0, 3600); break;
+                        case "fullwalkseconds": if (int.TryParse(v, out n) && n >= 15) s.FullWalkSeconds = Between(n, 15, 3600); break;
+                        case "processnames": s.ProcessNames = Words(v, s.ProcessNames); if (s.ProcessNames.Length == 0) s.ProcessNames = new string[] { "claude" }; break;
                         case "settingsversion": int.TryParse(v, out s.version); break;
-                        case "workingbuttons": lists["wb"] = SplitList(v); break;
-                        case "workingrows": lists["wr"] = SplitList(v); break;
-                        case "needsbuttons": lists["nb"] = SplitList(v); break;
-                        case "rowbadges": s.RowBadges = SplitList(v); break;
-                        case "needsrows": lists["nr"] = SplitList(v); break;
+                        case "workingbuttons": lists["wb"] = Words(v, s.WorkingButtons); break;
+                        case "workingrows": lists["wr"] = Words(v, s.WorkingRows); break;
+                        case "needsbuttons": lists["nb"] = Words(v, s.NeedsButtons); break;
+                        case "rowbadges": s.RowBadges = Words(v, s.RowBadges); break;
+                        case "needsrows": lists["nr"] = Words(v, s.NeedsRows); break;
                     }
                 }
                 // Older files hold the first, unchecked button guesses: keep the new defaults for those.
@@ -1419,7 +1553,7 @@ namespace ClaudeAlert
                     if (lists.TryGetValue("nr", out l)) s.NeedsRows = l;
                     if (lists.TryGetValue("dr", out l)) s.DoneRows = l;
                     // Write back any options this file doesn't list yet, so every option can be seen and edited.
-                    foreach (string key in new string[] { "pulseworking", "blinkdone", "readsessionlogs", "repeatdonesound", "speak", "voice", "voicevolume", "chimevolume", "sortpets", "colors", "quiethours", "greenafterseconds", "fullwalkseconds", "mainpet", "rowbadges" })
+                    foreach (string key in new string[] { "pulseworking", "blinkdone", "readsessionlogs", "repeatdonesound", "speak", "voice", "voicevolume", "chimevolume", "sortpets", "colors", "quiethours", "greenafterseconds", "fullwalkseconds", "mainpet", "rowbadges", "hidenames" })
                         if (!seen.Contains(key)) { s.Save(); break; }
                 }
                 else
@@ -1471,8 +1605,9 @@ namespace ClaudeAlert
                 sb.AppendLine("QuietHours=" + (QuietHours ? "1" : "0"));
                 sb.AppendLine("QuietFrom=" + QuietFrom);
                 sb.AppendLine("QuietTo=" + QuietTo);
-                sb.AppendLine("Muted=" + string.Join("|", Muted));
-                sb.AppendLine("Kept=" + string.Join("|", Kept));
+                sb.AppendLine("Muted=" + JoinNames(Muted));
+                sb.AppendLine("Kept=" + JoinNames(Kept));
+                sb.AppendLine("HideNames=" + (HideNames ? "1" : "0"));
                 sb.AppendLine("ClaudeVersion=" + ClaudeVersion);
                 sb.AppendLine("OnlyWhenUnfocused=" + (OnlyWhenUnfocused ? "1" : "0"));
                 sb.AppendLine("MinSecondsForDonePopup=" + MinSecondsForDonePopup);
@@ -1579,7 +1714,18 @@ namespace ClaudeAlert
 
     static class Scanner
     {
-        public class WindowInfo { public bool Running; public IntPtr Hwnd = IntPtr.Zero; }
+        public class WindowInfo { public bool Running; public IntPtr Hwnd = IntPtr.Zero; public int Pid; }
+
+        // When the Claude app that owns the window was started (UTC).
+        public static DateTime ClaudeStarted = DateTime.MinValue;
+        static int startedPid = 0;
+        static void NoteStart(int pid)
+        {
+            if (pid == 0 || pid == startedPid) return;
+            startedPid = pid;
+            try { using (Process p = Process.GetProcessById(pid)) ClaudeStarted = p.StartTime.ToUniversalTime(); }
+            catch { ClaudeStarted = DateTime.MinValue; }
+        }
 
         public static WindowInfo FindClaude(string[] processNames)
         {
@@ -1610,10 +1756,11 @@ namespace ClaudeAlert
                 Native.GetWindowRect(h, out r);
                 long area = (long)(r.Right - r.Left) * (r.Bottom - r.Top);
                 if (Native.IsIconic(h)) area = 1;
-                if (best == IntPtr.Zero || area > bestArea) { best = h; bestArea = area; }
+                if (best == IntPtr.Zero || area > bestArea) { best = h; bestArea = area; info.Pid = (int)pid; }
                 return true;
             }, IntPtr.Zero);
             info.Hwnd = best;
+            NoteStart(info.Pid);
             return info;
         }
 
@@ -1643,7 +1790,7 @@ namespace ClaudeAlert
             {
                 string n = h.get_accName(0);
                 const string suffix = ", rename session";
-                if (n != null && n.EndsWith(suffix, StringComparison.Ordinal)) return n.Substring(0, n.Length - suffix.Length);
+                if (n != null && n.EndsWith(suffix, StringComparison.Ordinal)) return Settings.CleanName(n.Substring(0, n.Length - suffix.Length));
             }
             catch { }
             cachedHeader = null;
@@ -1689,7 +1836,7 @@ namespace ClaudeAlert
             Dictionary<string, SessionInfo> sessions = new Dictionary<string, SessionInfo>();
             foreach (Item e in found)
             {
-                string name = (e.Name ?? "").Trim();
+                string name = Settings.CleanText(e.Name ?? "", 2000).Trim();
                 bool offscreen = e.Off, isRow = e.Row;
                 if (name.Length == 0) continue;
                 if (isRow)
@@ -1703,7 +1850,7 @@ namespace ClaudeAlert
                     else if (Settings.RowMatches(plain, s.DoneRows)) { st = "done"; pats = s.DoneRows; }
                     if (st == null) continue;
                     SessionInfo si = new SessionInfo();
-                    si.Row = name; si.Title = Settings.CleanTitle(Settings.RowTitle(plain, pats)); si.State = st;
+                    si.Row = name; si.Title = Settings.CleanName(Settings.CleanTitle(Settings.RowTitle(plain, pats))); si.State = st;
                     if (!sessions.ContainsKey(si.Title)) sessions[si.Title] = si;   // a session can be listed twice (pinned + group)
                     continue;
                 }
@@ -1778,10 +1925,10 @@ namespace ClaudeAlert
         {
             // Fast paths first: the remembered rows, then one MSAA search. UI Automation (below) can take a long
             // time on a long conversation, so it's only the last resort.
-            if (OpenViaCachedRows(row, title)) { Log.Write("open: opened \"" + title + "\""); return; }
+            if (OpenViaCachedRows(row, title)) { Log.Write("open: opened " + Log.Name(title)); return; }
             string r0 = row, t0 = title;
             if (MsaaDefaultAction(hwnd, delegate (string n) { return n == r0 || n == t0 || n.StartsWith(t0 + " "); }, null))
-            { Log.Write("open: opened \"" + title + "\" (MSAA search)"); return; }
+            { Log.Write("open: opened " + Log.Name(title) + " (MSAA search)"); return; }
             DateTime until = DateTime.Now.AddSeconds(3);
             bool triedSidebar = false;
             int links = 0;
@@ -1811,7 +1958,7 @@ namespace ClaudeAlert
                     if (best != null && best.TryGetCurrentPattern(InvokePattern.Pattern, out pat))
                     {
                         ((InvokePattern)pat).Invoke();
-                        Log.Write("open: opened \"" + title + "\"");
+                        Log.Write("open: opened " + Log.Name(title));
                         return;
                     }
                     if (showSidebar != null && !triedSidebar && showSidebar.TryGetCurrentPattern(InvokePattern.Pattern, out pat))
@@ -1826,7 +1973,7 @@ namespace ClaudeAlert
                         string r = row, t = title;
                         if (MsaaDefaultAction(hwnd, delegate (string n) { return n == r || n == t || n.StartsWith(t + " "); }, null))
                         {
-                            Log.Write("open: opened \"" + title + "\" (MSAA)");
+                            Log.Write("open: opened " + Log.Name(title) + " (MSAA)");
                             return;
                         }
                         if (!triedSidebar && MsaaDefaultAction(hwnd, null, "Show sidebar"))
@@ -1836,11 +1983,11 @@ namespace ClaudeAlert
                         }
                     }
                 }
-                catch (Exception ex) { Log.Write("open: " + ex.GetType().Name + ": " + ex.Message); }
+                catch (Exception ex) { Log.Write("open: " + Log.Why(ex)); }
                 if (DateTime.Now > until) break;
                 Thread.Sleep(300);
             }
-            Log.Write("open: couldn't find \"" + title + "\" in Claude's session list (" + links + " rows)");
+            Log.Write("open: couldn't find " + Log.Name(title) + " in Claude's session list (" + links + " rows)");
         }
 
         static int CountRows(List<Item> items) { int n = 0; foreach (Item i in items) if (i.Row) n++; return n; }
@@ -2050,7 +2197,7 @@ namespace ClaudeAlert
             {
                 try
                 {
-                    string n = a.get_accName(0);
+                    string n = Settings.CleanText(a.get_accName(0) ?? "", 2000).Trim();
                     if (n == row || n == title || (n != null && n.StartsWith(title + " ", StringComparison.Ordinal)))
                     {
                         a.accDoDefaultAction(0);
@@ -2159,7 +2306,7 @@ namespace ClaudeAlert
                     return true;
                 }, ref stop);
             }
-            catch (Exception ex) { Log.Write("scan: MSAA read failed: " + ex.Message); }
+            catch (Exception ex) { Log.Write("scan: MSAA read failed: " + Log.Why(ex)); }
             return items;
         }
 
@@ -2299,6 +2446,7 @@ namespace ClaudeAlert
         {
             bool firstRun = !File.Exists(Settings.FilePath);
             settings = Settings.Load();
+            Log.HideNames = settings.HideNames;
             settingsStamp = SettingsStamp();
 
             invoker = new Control();
@@ -2550,7 +2698,7 @@ namespace ClaudeAlert
             {
                 if (!File.Exists(DeckOpenFile)) return;
                 bool fresh = (DateTime.UtcNow - File.GetLastWriteTimeUtc(DeckOpenFile)).TotalSeconds < 10;
-                string title = File.ReadAllText(DeckOpenFile, Encoding.UTF8).Trim();
+                string title = (SafeFile.ReadSmall(DeckOpenFile, 4096) ?? "").Trim();
                 File.Delete(DeckOpenFile);
                 if (!fresh) return;
                 foreach (SessionPet p in pets)
@@ -2706,6 +2854,7 @@ namespace ClaudeAlert
             {
                 settingsStamp = stamp;
                 settings = Settings.Load();
+                Log.HideNames = settings.HideNames;
                 timer.Interval = settings.ScanIntervalMs;
                 if (IconKey() != iconKey) BuildIcons();
             }
@@ -2823,7 +2972,7 @@ namespace ClaudeAlert
                     foreach (SessionPet p in pets)
                         if (p.Title == rn.Key)
                         {
-                            Log.Write("pet: \"" + rn.Key + "\" renamed to \"" + rn.Value + "\"");
+                            Log.Write("pet: " + Log.Name(rn.Key) + " renamed to " + Log.Name(rn.Value));
                             p.Title = rn.Value; p.Misses = 0; changed = true;
                             renamedAway[rn.Key] = DateTime.Now; renamedAway.Remove(rn.Value);
                             if (Settings.InList(settings.Muted, rn.Key) || Settings.InList(settings.Kept, rn.Key))
@@ -2841,7 +2990,7 @@ namespace ClaudeAlert
             {
                 if (!p.Active) continue;
                 if (seenTitles.Add(p.Title)) continue;
-                Log.Write("pet: duplicate \"" + p.Title + "\" removed");
+                Log.Write("pet: duplicate " + Log.Name(p.Title) + " removed");
                 p.Active = false; p.State = ""; p.Unseen = false; p.Icon.Visible = false; changed = true;
             }
             foreach (SessionPet p in pets)
@@ -2891,8 +3040,14 @@ namespace ClaudeAlert
                     }
                 }
             }
+            // A renamed session shows its new name in the sidebar about one scan before its log says so. While a
+            // pet's row has just gone, wait with new pets: this may be that one under its new name. (Three scans
+            // at most: then the old pet is removed.)
+            bool rowGone = false;
+            if (!r.LogsOnly) foreach (SessionPet p in pets) if (p.Active && p.Misses > 0) rowGone = true;
             foreach (SessionInfo si in now.Values)
             {
+                if (rowGone) break;
                 // A pet you closed stays closed until its session changes state (e.g. starts working again).
                 string closedAt;
                 if (closedPets.TryGetValue(si.Title, out closedAt))
@@ -2907,7 +3062,7 @@ namespace ClaudeAlert
                 SessionPet p = null;
                 foreach (SessionPet q in pets) if (!q.Active && q.Title == si.Title) { p = q; break; }
                 if (p == null) foreach (SessionPet q in pets) if (!q.Active) { p = q; break; }
-                if (p == null) p = NewPet();
+                if (p == null) { if (pets.Count >= MaxPets) break; p = NewPet(); }
                 p.Active = true; p.Misses = 0;
                 p.Title = si.Title; p.Row = si.Row; p.State = "";
                 SetPetState(p, si.State, alertOk && si.State == "needs");
@@ -2942,6 +3097,8 @@ namespace ClaudeAlert
             return tray;
         }
 
+        const int MaxPets = 100;   // no broken file or log can fill the taskbar with thousands
+
         void SavePets()
         {
             UpdateMainVisible();
@@ -2960,9 +3117,10 @@ namespace ClaudeAlert
             try
             {
                 if (!settings.SessionPets || !File.Exists(PetsFile)) return;
-                foreach (string raw in File.ReadAllLines(PetsFile))
+                foreach (string raw in (SafeFile.ReadSmall(PetsFile, 256 * 1024) ?? "").Split('\n'))
                 {
-                    string t = raw.Trim();
+                    if (pets.Count >= MaxPets) break;
+                    string t = Settings.CleanName(raw);
                     if (t.Length == 0) continue;
                     bool dup = false;
                     foreach (SessionPet q in pets) if (q.Title == t) dup = true;
@@ -3079,7 +3237,7 @@ namespace ClaudeAlert
         {
             string prev = p.State;
             p.State = st;
-            if (st != prev) { Log.Write("pet: \"" + p.Title + "\" " + (prev.Length > 0 ? prev : "new") + " -> " + st); p.Since = DateTime.Now; }
+            if (st != prev) { Log.Write("pet: " + Log.Name(p.Title) + " " + (prev.Length > 0 ? prev : "new") + " -> " + st); p.Since = DateTime.Now; }
             if (st == "working" && prev != "working") p.WorkStart = DateTime.Now;
             if (prev == "needs" && st != "needs") p.NeedsLeft = DateTime.Now;
             // Back to red within a minute (it was answering its agents, say): the same question, so no second alert.
@@ -3138,7 +3296,7 @@ namespace ClaudeAlert
         void PetAlert(SessionPet p, string title, string text, bool urgent)
         {
             if (title.Length > 63) title = title.Substring(0, 60) + "...";
-            if (Settings.InList(settings.Muted, p.Title)) { Log.Write("alert: \"" + p.Title + "\" is muted"); return; }
+            if (Settings.InList(settings.Muted, p.Title)) { Log.Write("alert: " + Log.Name(p.Title) + " is muted"); return; }
             Sound(ProjectName(p.Title) + (urgent ? " needs you" : " is done"), urgent);
             if (settings.Popups)
             {
@@ -3182,7 +3340,7 @@ namespace ClaudeAlert
         {
             IntPtr h = Scanner.FindClaude(settings.ProcessNames).Hwnd;
             if (h == IntPtr.Zero) h = claudeHwnd;
-            Log.Write("click: \"" + p.Title + "\" (" + p.State + ")");
+            Log.Write("click: " + Log.Name(p.Title) + " (" + p.State + ")");
             MarkSeen(p);
             if (h == IntPtr.Zero) { Log.Write("open: no Claude window found"); return; }
             if (Native.IsIconic(h)) Native.ShowWindow(h, 9);   // SW_RESTORE
@@ -3236,7 +3394,7 @@ namespace ClaudeAlert
                         }
                         Log.Write("startup: " + (on ? "on" : "off"));
                     }
-                    catch (Exception ex) { Log.Write("startup: couldn't change it: " + ex.Message); }
+                    catch (Exception ex) { Log.Write("startup: couldn't change it: " + Log.Why(ex)); }
                 });
             }
         }
@@ -3360,7 +3518,7 @@ namespace ClaudeAlert
                 string c = closed;
                 ToolStripMenuItem it = new ToolStripMenuItem(Clip(ShortTitle(c), 45) + "   closed; click to show it again");
                 it.Image = icons["off"].ToBitmap();
-                it.Click += delegate { closedPets.Remove(c); Log.Write("pet: \"" + c + "\" shown again"); Tick(); };
+                it.Click += delegate { closedPets.Remove(c); Log.Write("pet: " + Log.Name(c) + " shown again"); Tick(); };
                 m.Items.Add(it);
             }
             if (list.Count == 0 && closedPets.Count == 0)
@@ -3379,7 +3537,7 @@ namespace ClaudeAlert
                 closeOne.Click += delegate
                 {
                     closedPets[target.Title] = target.State;   // back when the session's state changes
-                    Log.Write("pet: \"" + target.Title + "\" closed");
+                    Log.Write("pet: " + Log.Name(target.Title) + " closed");
                     target.Active = false; target.State = ""; target.Unseen = false; target.Icon.Visible = false;
                     SavePets();
                 };
@@ -3388,7 +3546,7 @@ namespace ClaudeAlert
                 m.Items.Add(Check("Mute this session (no pop-ups or sounds)", muted, delegate
                 {
                     settings.Muted = Settings.WithItem(settings.Muted, target.Title, !muted); SaveSettings();
-                    Log.Write("pet: \"" + target.Title + "\" " + (muted ? "unmuted" : "muted"));
+                    Log.Write("pet: " + Log.Name(target.Title) + " " + (muted ? "unmuted" : "muted"));
                     SetPetTip(target);
                 }));
                 bool kept = Settings.InList(settings.Kept, target.Title);
@@ -3420,27 +3578,25 @@ namespace ClaudeAlert
 
         static string ClaudeVersionNow(string[] names)
         {
-            foreach (string pn in names)
-                foreach (Process p in Process.GetProcessesByName(pn))
-                {
-                    try
-                    {
-                        IntPtr h = Native.OpenProcess(0x1000, false, p.Id);   // PROCESS_QUERY_LIMITED_INFORMATION
-                        if (h == IntPtr.Zero) continue;
-                        StringBuilder sb = new StringBuilder(1024); int size = sb.Capacity;
-                        bool ok = Native.QueryFullProcessImageName(h, 0, sb, ref size);
-                        Native.CloseHandle(h);
-                        if (!ok) continue;
-                        string path = sb.ToString();
-                        // Store apps live in a folder named after their version (Claude_1.2.3.0_x64__...).
-                        System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(path, @"_(\d+(?:\.\d+){1,3})_");
-                        if (m.Success) return m.Groups[1].Value;
-                        string v = FileVersionInfo.GetVersionInfo(path).FileVersion;
-                        if (!string.IsNullOrEmpty(v)) return v;
-                    }
-                    catch { }
-                    finally { p.Dispose(); }
-                }
+            // Only the program that owns Claude's window: Claude Code's own claude.exe has a version of its own.
+            int pid = Scanner.FindClaude(names).Pid;
+            if (pid == 0) return null;
+            try
+            {
+                IntPtr h = Native.OpenProcess(0x1000, false, pid);   // PROCESS_QUERY_LIMITED_INFORMATION
+                if (h == IntPtr.Zero) return null;
+                StringBuilder sb = new StringBuilder(1024); int size = sb.Capacity;
+                bool ok = Native.QueryFullProcessImageName(h, 0, sb, ref size);
+                Native.CloseHandle(h);
+                if (!ok) return null;
+                string path = sb.ToString();
+                // Store apps live in a folder named after their version (Claude_1.2.3.0_x64__...).
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(path, @"_(\d+(?:\.\d+){1,3})_");
+                if (m.Success) return m.Groups[1].Value;
+                string v = FileVersionInfo.GetVersionInfo(path).FileVersion;
+                if (!string.IsNullOrEmpty(v)) return v;
+            }
+            catch { }
             return null;
         }
 
@@ -3591,11 +3747,25 @@ namespace ClaudeAlert
 
                 Header("Reading Claude", false);
                 Box("Update while Claude is minimized (reads session logs)", s.ReadSessionLogs, delegate (bool on) { app.settings.ReadSessionLogs = on; }, true);
+                Header("Privacy", false);
+                Box("Keep session names out of the log", s.HideNames, delegate (bool on)
+                {
+                    app.settings.HideNames = on; Log.HideNames = on;
+                    if (on) Log.Clear();   // the names already in it go too
+                }, true);
+                Buttons(new string[] { "Clear saved data..." }, new EventHandler[] { delegate
+                {
+                    if (MessageBox.Show(this, "Delete the log, the list of pets, and which sessions are muted or kept?\n\n" +
+                        "Your other settings stay. Pets come back for sessions that are busy or waiting for you.", "Claude Alert",
+                        MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK) app.ClearSavedData();
+                } });
+
+                Header("Help", false);
                 List<string> names = new List<string>(new string[] { "Troubleshooting scan...", "Open log", "Open settings file" });
                 List<EventHandler> acts = new List<EventHandler>(new EventHandler[] {
                     delegate { app.RunDiagnostic(); },
-                    delegate { try { Process.Start("notepad.exe", "\"" + Log.FilePath + "\""); } catch { } },
-                    delegate { app.SaveIfMissing(); try { Process.Start("notepad.exe", "\"" + Settings.FilePath + "\""); } catch { } } });
+                    delegate { try { Process.Start(Path.Combine(Environment.SystemDirectory, "notepad.exe"), "\"" + Log.FilePath + "\""); } catch { } },
+                    delegate { app.SaveIfMissing(); try { Process.Start(Path.Combine(Environment.SystemDirectory, "notepad.exe"), "\"" + Settings.FilePath + "\""); } catch { } } });
                 if (Installer.IsInstalledCopy())
                 {
                     names.Add("Uninstall...");
@@ -3783,6 +3953,21 @@ namespace ClaudeAlert
         }
 
         void SaveSettings() { settings.Save(); settingsStamp = SettingsStamp(); if (IconKey() != iconKey) BuildIcons(); }
+        // Everything saved that names a session: the log, the pet list, the deck's file, the muted and kept lists.
+        void ClearSavedData()
+        {
+            foreach (SessionPet p in pets) { p.Active = false; p.State = ""; p.Title = ""; p.Row = ""; p.Unseen = false; p.Icon.Visible = false; }
+            closedPets.Clear(); renamedAway.Clear(); deckFrames.Clear();
+            settings.Muted = new string[0]; settings.Kept = new string[0];
+            SaveSettings();
+            Log.Clear();
+            deckLast = "";
+            foreach (string f in new string[] { PetsFile, DeckFile, DeckOpenFile, Path.Combine(Settings.Dir, "settings.bad.ini"),
+                PetsFile + ".new", DeckFile + ".new", Settings.FilePath + ".new" })
+                try { File.Delete(f); } catch { }
+            UpdateMainVisible();
+        }
+
         void SaveIfMissing() { if (!File.Exists(Settings.FilePath)) SaveSettings(); }
 
         void RunDiagnostic()
@@ -3801,7 +3986,7 @@ namespace ClaudeAlert
                 invoker.BeginInvoke((MethodInvoker)delegate
                 {
                     diagnosing = false;
-                    try { Process.Start("notepad.exe", "\"" + path + "\""); } catch { }
+                    try { Process.Start(Path.Combine(Environment.SystemDirectory, "notepad.exe"), "\"" + path + "\""); } catch { }
                 });
             });
         }

@@ -41,3 +41,9 @@ $v = (Get-Item $exe).VersionInfo
 # 3. Replay the test session logs through the new build.
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\test-logs.ps1') -Exe $exe
 if ($LASTEXITCODE -ne 0) { throw "log tests failed" }
+
+# 4. Broken and hostile files, and proof that nothing in it can go online.
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\test-hostile.ps1') -Exe $exe
+if ($LASTEXITCODE -ne 0) { throw "hostile-file tests failed" }
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\check-offline.ps1') -Exe $exe
+if ($LASTEXITCODE -ne 0) { throw "offline check failed" }

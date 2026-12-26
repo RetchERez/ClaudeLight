@@ -1,0 +1,53 @@
+# A version tag (v2.7.0) builds the release here, from the public source, and publishes it with a signed record of
+# where each file came from. Nobody uploads files by hand. See SECURITY.md for how to check a download.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions: {}
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write        # create the release
+      id-token: write        # sign the record
+      attestations: write    # store it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test
+        shell: powershell
+        run: .\build.ps1
+      - name: Test the deck plugin
+        run: node tools/test-deck.js
+      - name: Package
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $v = (Get-Item dist\ClaudeAlert.exe).VersionInfo.ProductVersion
+          if ("v$v" -ne $tag) { throw "The tag is $tag but the program says $v" }
+          if (-not (Test-Path "RELEASE_NOTES_$tag.md")) { throw "RELEASE_NOTES_$tag.md is missing" }
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item dist\ClaudeAlert.exe out
+          Compress-Archive ulanzi\com.ulanzi.claudealert.ulanziPlugin out\ClaudeAlert-Ulanzi-plugin.zip
+          Get-ChildItem out -File | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash)  $($_.Name)" } | Set-Content SHA256.txt -Encoding ascii
+          Move-Item SHA256.txt out
+          Get-Content out\SHA256.txt
+      - name: Sign the record of where the files came from
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*
+      - name: Publish
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          # A draft first: once published, a release is locked and its files can't be added or changed.
+          gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "Claude Alert $tag" --notes-file "RELEASE_NOTES_$tag.md" out/ClaudeAlert.exe out/ClaudeAlert-Ulanzi-plugin.zip out/SHA256.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release edit $tag --repo $env:GITHUB_REPOSITORY --draft=false --latest
+          exit $LASTEXITCODE

@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.7.0 (2026-12-26)
+
+Safety:
+
+- Releases are now built by GitHub from the public source, with a signed record of where each file came from; see SECURITY.md for how to check a download
+- Every build is checked for networking code and fails if there is any
+- Settings, session logs, the pet list and the deck's files are checked before use; broken, oversized or made-up ones are ignored or replaced with safe defaults
+- A session name with line breaks or odd characters in it can no longer add lines to the settings file or the log
+- The deck plugin (1.1.0) refuses to connect to anything but this PC, and ignores malformed data
+- Windows' own programs and DLLs are only loaded from the Windows folder
+
+Privacy:
+
+- New option, off by default: Keep session names out of the log; turning it on also clears the log
+- New button: Clear saved data (the log, the list of pets, and which sessions are muted or kept)
+- New Security page: what Claude Alert can and can't do, and what it can't protect you from
+
+Fixes:
+
+- Fixed: a pet could turn green, and say its session was done, in the middle of a single step that ran longer than 90 seconds, such as a long build or test
+- Fixed: Claude Alert could mix up the versions of the Claude app and Claude Code, and take that for a Claude update
+- Fixed: renaming a session could show a second pet for a moment
+
 ## 2.4.1 (2026-12-26)
 
 - Fixed: a session running in the cloud, for example one started from your phone, stayed green while it was working; Claude adds "Cloud" after its status, which Claude Alert didn't expect

@@ -69,6 +69,21 @@ server.listen(0, '127.0.0.1', async () => {
   check(last('0_0') === pic('closed') && last('1_0') === pic('blank'), 'Claude closed');
   deck({ pid: 999999 }); await sleep(5500);
   check(last('0_0') === pic('off'), 'Claude Alert not running');
+  // Broken or hostile files: the plugin keeps running and shows only pets that make sense.
+  const file = path.join(dir, 'deck.json');
+  for (const bad of ['', 'null', '[]', '"x"', '{', '{"running":true}', '{"running":true,"pid":-1,"pets":[{}]}', '\0\0\0', '['.repeat(50000), JSON.stringify({ running: true, pid: process.pid, claude: {}, pets: 'x' })]) {
+    fs.writeFileSync(file, bad); await sleep(300);
+  }
+  check(!exited, 'keeps running through broken files');
+  const good = { title: 'ok', color: 'done', frames: ['fine'] };
+  deck({ pets: [null, 7, { title: 'a' }, { title: 'b', color: 'constructor', frames: ['x'] }, { title: 'c', color: 'done', frames: [{}] }, { title: 'd', color: 'done', frames: ['"><script>'] },
+    { title: 'e', color: 'working', pulse: true, frames: ['one'] }, good] }); await sleep(600);
+  check(last('0_0') === 'fine' && last('1_0') === pic('blank'), 'only well-formed pets are shown');
+  got = []; say({ cmd: 'x' }); say([]); say(null); say({ cmd: 'clear', param: [null, 5] }); await sleep(300);
+  check(!exited, 'keeps running through odd messages');
+  const away = spawn(process.execPath, [path.join(plugin, 'plugin', 'app.js'), '192.0.2.1', '3906'], { stdio: 'ignore' });
+  check(await Promise.race([new Promise(r => away.on('exit', c => r(c === 1))), sleep(3000)]) === true, 'refuses to connect to another computer');
+  away.kill();
   got = []; bytes = 0; deck({ pets: [pulse('q')] }); await sleep(3000);
   check(got.length <= 20, 'at most about 4 pictures a second per pulsing key, got ' + got.length + ' in 3 s');
   sock.destroy(); await sleep(500);

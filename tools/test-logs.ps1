@@ -2,6 +2,7 @@
 # every "#expect <state> <background>" line. Lines are fed in one at a time, the way a live log grows.
 # "T-600" in a timestamp means 600 seconds ago. Run by build.ps1 after each build.
 #   #agentlog <id> <seconds>   an agent's own log file, last written that many seconds ago
+#   #open yes|no               a step has been started and has no result yet
 #   #derivedfrom <session id>  the log so far names that session as the one it continues
 param([Parameter(Mandatory = $true)][string]$Exe)
 $ErrorActionPreference = 'Stop'
@@ -10,6 +11,7 @@ $tt = $asm.GetType('ClaudeAlert.Transcripts')
 $bf = [Reflection.BindingFlags]'Static,NonPublic,Public'
 $fsT = $tt.GetNestedType('FileState', 'NonPublic')
 $parse = $tt.GetMethod('Parse', $bf); $scan = $tt.GetMethod('ScanBackground', $bf); $pending = $tt.GetMethod('Pending', $bf)
+$openStep = $tt.GetMethod('HasOpenStep', $bf)
 $fail = 0; $checks = 0
 
 function Read-Log($tmp, $fs) { $parse.Invoke($null, @([string]$tmp, $fs)); $scan.Invoke($null, @([string]$tmp, $fs)) }
@@ -29,6 +31,11 @@ foreach ($file in Get-ChildItem (Join-Path $PSScriptRoot '..\tests\logs') -Filte
             if ($st -eq 'ended' -and $fsT.GetField('Asks').GetValue($fs) -and $bg -gt 0) { $st = 'needs' }
             $checks++
             if ($st -ne $Matches[1] -or $bg -ne [int]$Matches[2]) { $fail++; "FAIL $($file.Name):$n  expected $($Matches[1]) $($Matches[2]), got $st $bg" }
+            continue
+        }
+        if ($line -match '^#open (yes|no)') {
+            $checks++; $got = $openStep.Invoke($null, (, [string[]][IO.File]::ReadAllLines($tmp)))
+            if ($got -ne ($Matches[1] -eq 'yes')) { $fail++; "FAIL $($file.Name):$n  open step: expected $($Matches[1]), got $got" }
             continue
         }
         if ($line -match '^#agentlog (\S+) (\d+)') {

@@ -37,6 +37,8 @@ Made for the **Claude desktop app on Windows** (the Code tab's sessions).
 
 That's it. It installs for your Windows user only (no admin rights needed), starts with Windows, and adds a Start menu entry. Your sessions get pets as soon as they start working.
 
+To check that a download is the real one, see [Security](SECURITY.md#check-your-download).
+
 To update, download the new ClaudeAlert.exe and run it the same way; your settings and pets are kept.
 
 **Windows 10:** Windows hides new tray icons behind the ^ arrow. Right-click a pet > **Settings...** > **Keep all pets on the taskbar...** to turn on Windows' "Always show all icons" option.
@@ -93,8 +95,10 @@ Claude Alert does not collect any data about you or how you use it.
 - No network connections of any kind; it never sends anything anywhere, and the developer receives nothing
 - What it reads (session names and statuses, see How it works) is used only to color the pets and is never saved, except as noted below
 - Spoken alerts use the voices built into Windows, on your PC
-- It keeps three small files on your PC (plus the previous log, log.old.txt), in `%LOCALAPPDATA%\ClaudeAlert`: your settings, the list of session names that have pets, and a short log of pet color changes and clicks (with session names) for troubleshooting; they never leave your PC, and uninstalling deletes them
+- It keeps three small files on your PC (plus the previous log, log.old.txt), in `%LOCALAPPDATA%\ClaudeAlert`: your settings, the list of session names that have pets, and a short log of pet color changes and clicks (with session names) for troubleshooting; they never leave your PC, and uninstalling deletes them; you can clear them or keep names out of the log at any time (Settings > **Privacy**)
 - With the Ulanzi plugin installed, it also keeps `deck.json` there (the session names and key pictures), and the plugin writes `deck-open.txt` for a moment when you press a key; the plugin talks only to Ulanzi Studio on the same PC (127.0.0.1)
+
+What it can and can't do, and what it can't protect you from, is on the [Security](SECURITY.md) page.
 
 ## Options
 
@@ -113,7 +117,9 @@ The settings window (changes are saved right away):
 - **General:** Start with Windows (on by default); on Windows 10, Keep all pets on the taskbar
 - **Alerts:** pop-ups; sounds (a soft two-note chime when a session is done, a brighter double chime when one needs you); only alert when Claude isn't the active window; repeat the done sound every 10 seconds until you look (off by default); say alerts out loud (off by default), with a choice of the voices installed in Windows; separate volume sliders for the sounds and the voice; quiet hours, with no sounds or voice between two times you pick (off by default); unmute all sessions
 - **Look:** colors (Standard or High contrast); pulse while working (on by default); blink when done, until you look at the session (on by default); sort pets by color, red, yellow, green from left to right (off by default; the pets keep their spots on the taskbar and swap sessions instead of jumping around); show the overall pet that sums up all sessions
-- **Reading Claude:** update while Claude is minimized (on by default; reads Claude Code's session logs, see How it works); troubleshooting scan; open the log; open the settings file; uninstall
+- **Reading Claude:** update while Claude is minimized (on by default; reads Claude Code's session logs, see How it works)
+- **Privacy:** keep session names out of the log (off by default; turning it on also clears the log); clear saved data (the log, the pet list, and which sessions are muted or kept)
+- **Help:** troubleshooting scan; open the log; open the settings file; uninstall
 
 If Claude updates and Claude Alert can't read Claude's session list afterwards, it tells you once and offers the troubleshooting scan.
 
@@ -137,7 +143,7 @@ No Visual Studio or SDK needed; Windows already includes the C# compiler this us
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-This writes `dist\ClaudeAlert.exe`. It also draws the app icon (`assets\ClaudeAlert.ico`) and the color preview (`assets\pets.png`) from the app's own pet drawing. Run `ClaudeAlert.exe /portable` to try a build without installing it.
+This writes `dist\ClaudeAlert.exe`. It also draws the app icon (`assets\ClaudeAlert.ico`) and the color preview (`assets\pets.png`) from the app's own pet drawing. It then runs the tests, including damaged and hostile files, and checks that nothing in the program can go online. Run `ClaudeAlert.exe /portable` to try a build without installing it.
 
 Up to version 1.9 this app was called Claude Light; installing Claude Alert replaces it and keeps its settings and pets.
 

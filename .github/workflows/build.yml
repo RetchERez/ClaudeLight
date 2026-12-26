@@ -1,0 +1,21 @@
+# Builds and tests every change: the same build.ps1 you can run yourself.
+name: Build and test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, replay the test logs, hostile files, offline check
+        shell: powershell
+        run: .\build.ps1
+      - name: Test the deck plugin
+        run: node tools/test-deck.js
