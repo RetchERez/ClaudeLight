@@ -47,3 +47,7 @@ if ($LASTEXITCODE -ne 0) { throw "log tests failed" }
 if ($LASTEXITCODE -ne 0) { throw "hostile-file tests failed" }
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\check-offline.ps1') -Exe $exe
 if ($LASTEXITCODE -ne 0) { throw "offline check failed" }
+
+# 5. The deck plugins. To test them (needs Node.js): node tools\test-deck.js
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\pack-decks.ps1')
+if ($LASTEXITCODE -ne 0) { throw "packing the deck plugins failed" }

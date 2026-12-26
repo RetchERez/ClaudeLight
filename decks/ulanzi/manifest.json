@@ -3,7 +3,7 @@
   "Name": "Claude Alert",
   "Description": "Your Claude sessions as live keys. Needs Claude Alert for Windows. Unofficial, not affiliated with Anthropic.",
   "Icon": "resources/icon.png",
-  "Version": "1.1.0",
+  "Version": "1.2.0",
   "Category": "Claude Alert",
   "CategoryIcon": "resources/icon.png",
   "CodePath": "plugin/app.js",

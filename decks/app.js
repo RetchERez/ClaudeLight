@@ -1,12 +1,20 @@
-// Claude Alert for Ulanzi Studio: shows Claude Alert's pets on the deck's keys.
-// Talks only to Ulanzi Studio on this computer (127.0.0.1) and to two files in Claude Alert's own folder:
+// Claude Alert for decks: shows Claude Alert's pets on the keys. The same file runs in Ulanzi Studio, Elgato's
+// Stream Deck and Stream Dock (Mirabox, Ajazz, Fifine); the app that starts it says which by how it starts it.
+// Talks only to that app on this computer (127.0.0.1) and to two files in Claude Alert's own folder:
 //   deck.json       written by Claude Alert: the pets and their pictures
 //   deck-open.txt   written here when a key is pressed: the session to open
 'use strict';
 const net = require('net'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const HOST = process.argv[2] || '127.0.0.1', PORT = Number(process.argv[3]) || 3906;
+// Ulanzi:  app.js <address> <port> <language>
+// Others:  app.js -port <port> -pluginUUID <id> -registerEvent <name> -info <json>
+let ARGS = null;
+if (process.argv.includes('-port')) {
+  ARGS = {};
+  for (let i = 2; i + 1 < process.argv.length; i += 2) ARGS[process.argv[i].replace(/^-/, '')] = process.argv[i + 1];
+}
+const HOST = ARGS ? '127.0.0.1' : process.argv[2] || '127.0.0.1', PORT = Number(ARGS ? ARGS.port : process.argv[3]) || 3906;
 if (!['127.0.0.1', 'localhost', '::1'].includes(HOST)) { console.error('Claude Alert only talks to this computer.'); process.exit(1); }
 const MAIN = 'com.ulanzi.ulanzistudio.claudealert';
 const LOCAL = process.env.LOCALAPPDATA || '';
@@ -17,11 +25,11 @@ const pic = n => fs.readFileSync(path.join(ROOT, 'resources', n + '.png')).toStr
 const BLANK = pic('blank'), CLOSED = pic('closed'), OFF = pic('off');
 const STEP_MS = 250, STEPS = 12;             // one pulse = 12 steps = 3 seconds, like the taskbar
 
-const keys = new Map();                      // context -> { uuid, key, actionid, active, sent }
+const keys = new Map();
 let data = null, stamp = '', step = 0;
 
-// ---- A small WebSocket client (Ulanzi's Node 20 has none built in) ----
-const MAX_MESSAGE = 4 << 20;                 // Studio's messages are a few hundred bytes
+// ---- A small WebSocket client (the Node 20 some decks use has none built in) ----
+const MAX_MESSAGE = 4 << 20;                 // the deck app's messages are a few hundred bytes
 let sock = null, ready = false, buf = Buffer.alloc(0), parts = [];
 function connect() {
   sock = net.connect(PORT, HOST, () => sock.write(
@@ -30,7 +38,7 @@ function connect() {
   sock.setNoDelay(true);
   sock.on('data', d => { buf = Buffer.concat([buf, d]); read(); });
   sock.on('error', e => console.error(e.message));
-  sock.on('close', () => process.exit(0));   // Ulanzi Studio closed; it starts the plugin again itself
+  sock.on('close', () => process.exit(0));   // the deck's app closed; it starts the plugin again itself
 }
 function frame(op, body) {
   const n = body.length, mask = crypto.randomBytes(4);
@@ -50,7 +58,7 @@ function read() {
     if (i < 0) return buf.length > 16384 ? sock.destroy() : undefined;
     if (!buf.toString('latin1', 0, 12).endsWith(' 101')) return sock.destroy();
     buf = buf.subarray(i + 4); ready = true;
-    send({ code: 0, cmd: 'connected', uuid: MAIN });
+    app.hello();
   }
   while (buf.length >= 2) {
     const op = buf[0] & 15, fin = buf[0] & 128;
@@ -72,39 +80,79 @@ function read() {
   }
 }
 
-// ---- Ulanzi Studio ----
-const ctx = m => `${m.uuid}___${m.key}___${m.actionid}`;
-function onMessage(m) {
-  // Studio's own messages get an acknowledgement; its replies (which carry a code) don't.
-  if (!m || typeof m !== 'object' || m.code !== undefined || !m.cmd) return;
-  send({ code: 0, ...m });
-  if (m.cmd === 'clear') {
-    for (const p of Array.isArray(m.param) ? m.param : []) keys.delete(ctx({ uuid: m.uuid, ...p }));
-    return draw();
-  }
-  if (!m.key || !m.actionid || m.uuid === MAIN) return;
-  if (!keys.has(ctx(m)) && keys.size >= 200) return;
-  let k = keys.get(ctx(m));
-  if (m.cmd === 'add' || !k) keys.set(ctx(m), k = { uuid: m.uuid, key: m.key, actionid: m.actionid, active: true, sent: '' });
-  if (m.cmd === 'setactive') { k.active = m.active !== false && m.active !== 'false'; k.sent = ''; }
-  if (m.cmd === 'run') return press(k);
-  draw();
+// ---- The deck's app: two dialects ----
+// Each key is kept as { device, col, row, active, sent, ids }, whichever app it came from.
+function addKey(id, k) {
+  if (!keys.has(id) && keys.size >= 200) return null;
+  keys.set(id, k = { active: true, sent: '', ...k });
+  return k;
 }
+const ulanzi = {
+  hello: () => send({ code: 0, cmd: 'connected', uuid: MAIN }),
+  show(k, img) {
+    send({ cmd: 'state', ...k.ids, param: { statelist: [{ ...k.ids, type: 1, data: img, textData: '', showtext: false }] } });
+  },
+  message(m) {
+    const id = x => `${x.uuid}___${x.key}___${x.actionid}`;
+    // Studio's own messages get an acknowledgement; its replies (which carry a code) don't.
+    if (m.code !== undefined || !m.cmd) return;
+    send({ code: 0, ...m });
+    if (m.cmd === 'clear') {
+      for (const p of Array.isArray(m.param) ? m.param : []) keys.delete(id({ uuid: m.uuid, ...p }));
+      return draw();
+    }
+    if (!m.key || !m.actionid || m.uuid === MAIN) return;
+    let k = keys.get(id(m));
+    if (m.cmd === 'add' || !k) {
+      const [col, row] = String(m.key).split('_').map(Number);
+      k = addKey(id(m), { device: '', col, row, ids: { uuid: m.uuid, key: m.key, actionid: m.actionid } });
+      if (!k) return;
+    }
+    if (m.cmd === 'setactive') { k.active = m.active !== false && m.active !== 'false'; k.sent = ''; }
+    if (m.cmd === 'run') return press(k);
+    draw();
+  },
+};
+const streamDeck = {
+  hello: () => send({ event: ARGS.registerEvent, uuid: ARGS.pluginUUID }),
+  show(k, img) { send({ event: 'setImage', context: k.ids.context, payload: { image: img, target: 0 } }); },
+  message(m) {
+    if (typeof m.context !== 'string') return;
+    const at = m.payload && m.payload.coordinates;
+    if (m.event === 'willAppear') {
+      if (!at || !Number.isInteger(at.column) || !Number.isInteger(at.row)) return;   // inside a multi action
+      addKey(m.context, { device: String(m.device), col: at.column, row: at.row, ids: { context: m.context } });
+    }
+    else if (m.event === 'willDisappear') keys.delete(m.context);
+    else if (m.event === 'keyDown') { const k = keys.get(m.context); if (k) press(k); return; }
+    else return;
+    draw();
+  },
+};
+const app = ARGS ? streamDeck : ulanzi;
+function onMessage(m) { if (m && typeof m === 'object') app.message(m); }
 
-const place = key => { const [c, r] = String(key).split('_').map(Number); return r * 100 + c; };
+const spot = k => `${k.device}|${k.col}|${k.row}`;
 const RANK = Object.assign(Object.create(null), { needs: 0, working: 1, done: 2 });
 
-// key position -> what it shows. Keys fill left to right, top to bottom, in taskbar order.
+// key position -> what it shows. Keys fill left to right, top to bottom, in taskbar order; with two decks, each
+// one shows all the sessions.
 function layout() {
-  const spots = [...new Set([...keys.values()].map(k => k.key))].sort((a, b) => place(a) - place(b));
-  const map = new Map();
-  if (!data || !data.running) { map.set(spots[0], { still: OFF, start: true }); return map; }
-  if (data.claude === 'off') { map.set(spots[0], { still: CLOSED }); return map; }
+  const map = new Map(), byDevice = new Map();
+  for (const k of [...keys.values()].sort((a, b) => a.row - b.row || a.col - b.col)) {
+    if (!byDevice.has(k.device)) byDevice.set(k.device, new Set());
+    byDevice.get(k.device).add(spot(k));
+  }
+  for (const s of byDevice.values()) fill([...s], map);
+  return map;
+}
+function fill(spots, map) {
+  if (!data || !data.running) { map.set(spots[0], { still: OFF, start: true }); return; }
+  if (data.claude === 'off') { map.set(spots[0], { still: CLOSED }); return; }
   let pets = data.pets;
   // More sessions than keys: the red and yellow ones go first (sort keeps the order within a color).
   if (pets.length > spots.length) pets = [...pets].sort((a, b) => RANK[a.color] - RANK[b.color]);
   spots.forEach((s, i) => { if (pets[i]) map.set(s, { pet: pets[i] }); });
-  return map;
 }
 function picture(x) {
   if (!x) return BLANK;
@@ -118,15 +166,14 @@ function draw() {
   const map = layout();
   for (const k of keys.values()) {
     if (!k.active) continue;
-    const img = picture(map.get(k.key));
+    const img = picture(map.get(spot(k)));
     if (img === k.sent) continue;            // only send what changed
     k.sent = img;
-    const id = { uuid: k.uuid, key: k.key, actionid: k.actionid };
-    send({ cmd: 'state', ...id, param: { statelist: [{ ...id, type: 1, data: 'data:image/png;base64,' + img, textData: '', showtext: false }] } });
+    app.show(k, 'data:image/png;base64,' + img);
   }
 }
 function press(k) {
-  const x = layout().get(k.key);
+  const x = layout().get(spot(k));
   if (!x) return;
   if (x.start) spawn(EXE, [], { detached: true, stdio: 'ignore' }).on('error', e => console.error(e.message)).unref();
   if (x.pet) fs.writeFile(path.join(DIR, 'deck-open.txt'), x.pet.title, () => {});

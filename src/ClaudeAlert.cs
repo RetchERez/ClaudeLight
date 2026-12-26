@@ -31,9 +31,9 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Claude Alert")]
 [assembly: AssemblyDescription("Tray status pets for the Claude desktop app. Unofficial; not made or endorsed by Anthropic.")]
 [assembly: AssemblyCopyright("MIT License. Claude is a trademark of Anthropic, PBC.")]
-[assembly: AssemblyVersion("2.7.0.0")]
-[assembly: AssemblyFileVersion("2.7.0.0")]
-[assembly: AssemblyInformationalVersion("2.7.0")]
+[assembly: AssemblyVersion("2.8.0.0")]
+[assembly: AssemblyFileVersion("2.8.0.0")]
+[assembly: AssemblyInformationalVersion("2.8.0")]
 // Windows' own DLLs only ever come from the Windows folder, never from the folder the exe was downloaded to.
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
@@ -41,7 +41,7 @@ namespace ClaudeAlert
 {
     static class Program
     {
-        public const string Version = "2.7.0";
+        public const string Version = "2.8.0";
         public const string QuitEventName = "Local\\ClaudeAlertQuit";
         public const string HelloEventName = "Local\\ClaudeAlertHello";
         public const string MutexName = "Local\\ClaudeAlertDesktopTray";
@@ -2672,26 +2672,28 @@ namespace ClaudeAlert
             return bmp;
         }
 
-        // ---- Ulanzi deck (optional) ------------------------------------------------------------
-        // With the Claude Alert plugin for Ulanzi Studio installed, the pets also show on the deck's keys. The two
+        // ---- Decks (optional) ------------------------------------------------------------------
+        // With the Claude Alert plugin for a deck installed (see the decks folder), the pets also show on the deck's keys. The two
         // only share files in Claude Alert's own folder: deck.json (the pets, written when something changes) and
         // deck-open.txt (the session whose key was pressed). Without the plugin, neither is written or read.
         bool deckOn = false;
         string deckLast = "";
         static string DeckFile { get { return Path.Combine(Settings.Dir, "deck.json"); } }
         static string DeckOpenFile { get { return Path.Combine(Settings.Dir, "deck-open.txt"); } }
-        static string DeckPlugin
+        static readonly string[] DeckPlugins = {
+            @"Ulanzi\UlanziDeck\Plugins\com.ulanzi.claudealert.ulanziPlugin",
+            @"Elgato\StreamDeck\Plugins\com.retch.claudealert.sdPlugin",
+            @"HotSpot\StreamDock\plugins\com.retch.claudealert.sdPlugin",   // Mirabox, Ajazz, Fifine
+            @"opendeck\plugins\com.retch.claudealert.sdPlugin" };
+        static bool HasDeckPlugin(string appData)
         {
-            get
-            {
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    @"Ulanzi\UlanziDeck\Plugins\com.ulanzi.claudealert.ulanziPlugin");
-            }
+            foreach (string p in DeckPlugins) if (Directory.Exists(Path.Combine(appData, p))) return true;
+            return false;
         }
 
         void DeckTick()
         {
-            if (clockTick % 100 == 1) deckOn = Directory.Exists(DeckPlugin);
+            if (clockTick % 100 == 1) deckOn = HasDeckPlugin(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
             if (!deckOn) return;
             if (clockTick % 5 == 0) WriteDeck(false);
             try

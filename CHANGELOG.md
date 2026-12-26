@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.0 (2026-12-26)
+
+- New: plugins for Elgato Stream Deck, and for the Stream Dock app that Mirabox, Ajazz and Fifine decks use; tested against pretend versions of both, not yet on real decks
+- The Stream Deck plugin also works in OpenDeck (tested in OpenDeck 2.14.4 with a simulated deck)
+- All deck plugins now share one program, so a fix for one is a fix for all; the Ulanzi plugin (1.2.0) works as before
+- With two decks connected to the Stream Deck or Stream Dock app, each one shows all your sessions
+
 ## 2.7.0 (2026-12-26)
 
 Safety:

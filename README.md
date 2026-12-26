@@ -7,7 +7,7 @@
 <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-blue" alt="Windows 10 and 11">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
 </p>
-<p align="center"><a href="#features">Features</a> · <a href="#install">Install</a> · <a href="#ulanzi-deck-optional">Deck</a> · <a href="#options">Options</a> · <a href="#privacy">Privacy</a> · <a href="SECURITY.md">Security</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="#features">Features</a> · <a href="#install">Install</a> · <a href="#decks-optional">Decks</a> · <a href="#options">Options</a> · <a href="#privacy">Privacy</a> · <a href="SECURITY.md">Security</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="CHANGELOG.md">Changelog</a></p>
 
 ![Claude Alert pets, cropped from a real Windows taskbar](assets/taskbar.png)
 
@@ -36,7 +36,7 @@ Made for the **Claude desktop app on Windows** (the Code tab's sessions).
 
 - Click a pet or its pop-up to open that session in Claude
 - Right-click any pet for a list of all your sessions
-- Put your sessions on the keys of a Ulanzi deck, with live colors; press one to open it
+- Put your sessions on the keys of an Elgato Stream Deck, a Stream Dock (Mirabox, Ajazz, Fifine) or a Ulanzi deck, with live colors; press one to open it
 
 **Make it yours**
 
@@ -82,23 +82,38 @@ To update, download the new ClaudeAlert.exe and run it the same way; your settin
 
 **Windows 11:** go to Settings > Personalization > Taskbar > Other system tray icons and turn on Claude Alert.
 
-## Ulanzi deck (optional)
+## Decks (optional)
 
-If you have a Ulanzi stream deck, your sessions can live on its keys too, with the same pets and colors as the taskbar.
+If you have a deck with picture keys, your sessions can live there too, with the same pets and colors as the taskbar.
 
 ![Sessions on deck keys](assets/deck.png)
 
-1. Install Claude Alert 2.3.0 or newer
-2. Download **ClaudeAlert-Ulanzi-plugin.zip** from the [latest release](../../releases/latest) and unzip it into `%APPDATA%\Ulanzi\UlanziDeck\Plugins`, so that folder contains `com.ulanzi.claudealert.ulanziPlugin`
-3. Close Ulanzi Studio completely (also from the tray) and open it again
+| Deck | Get | Tested |
+|---|---|---|
+| Elgato Stream Deck (app 7.1 or newer) | `ClaudeAlert.streamDeckPlugin` | Not on a real deck yet |
+| Decks used with [OpenDeck](https://github.com/nekename/OpenDeck) | `ClaudeAlert.streamDeckPlugin` | In OpenDeck 2.14.4, with a simulated deck |
+| Mirabox, Ajazz, Fifine and others that use the Stream Dock app (3.10.188 or newer) | `ClaudeAlert-StreamDock-plugin.zip` | Not on a real deck yet |
+| Ulanzi, with Ulanzi Studio | `ClaudeAlert-Ulanzi-plugin.zip` | On a D200X with Studio 3.5.10 |
+
+The Stream Deck and Stream Dock plugins pass automatic tests against pretend versions of those apps, but nobody has tried them on a real deck yet. If you do, please [say how it went](../../issues).
+
+1. Install Claude Alert 2.8.0 or newer
+2. Download the file for your deck from the [latest release](../../releases/latest)
+3. Install the plugin:
+   - **Stream Deck:** double-click the file and confirm
+   - **OpenDeck:** install [Node.js](https://nodejs.org) 20 or newer, rename the file so it ends in `.zip`, unzip it into `%APPDATA%\opendeck\plugins`, and restart OpenDeck
+   - **Stream Dock:** unzip it into `%APPDATA%\HotSpot\StreamDock\plugins`, then close the Stream Dock app completely (also from the tray) and open it again
+   - **Ulanzi:** unzip it into `%APPDATA%\Ulanzi\UlanziDeck\Plugins`, then close Ulanzi Studio completely (also from the tray) and open it again
 4. Drag **Claude session** onto as many keys as you like
+
+How it works on the deck:
 
 - Keys fill up from the top left, in taskbar order; spare keys stay dark
 - Press a key to open that session in Claude
 - With more sessions than keys, the red and yellow ones go first
-- To remove it, delete that plugin folder and restart Ulanzi Studio
+- To remove it, uninstall the plugin in your deck's app, or delete its folder and restart the app
 
-Tested on a D200X with Ulanzi Studio 3.5.10. The plugin is unofficial and not made by Ulanzi either.
+The plugins are unofficial and not made or endorsed by Elgato, Mirabox, Ajazz, Fifine, OpenDeck or Ulanzi.
 
 ## Uninstall
 
@@ -156,7 +171,7 @@ Claude Alert does not collect any data about you or how you use it.
 - What it reads (session names and statuses, see How it works) is used only to color the pets and is never saved, except as noted below
 - Spoken alerts use the voices built into Windows, on your PC
 - It keeps three small files on your PC (plus the previous log, log.old.txt), in `%LOCALAPPDATA%\ClaudeAlert`: your settings, the list of session names that have pets, and a short log of pet color changes and clicks (with session names) for troubleshooting; they never leave your PC, and uninstalling deletes them; you can clear them or keep names out of the log at any time (Settings > **Privacy**)
-- With the Ulanzi plugin installed, it also keeps `deck.json` there (the session names and key pictures), and the plugin writes `deck-open.txt` for a moment when you press a key; the plugin talks only to Ulanzi Studio on the same PC (127.0.0.1)
+- With a deck plugin installed, it also keeps `deck.json` there (the session names and key pictures), and the plugin writes `deck-open.txt` for a moment when you press a key; the plugin talks only to the deck's own app on the same PC (127.0.0.1)
 
 What it can and can't do, and what it can't protect you from, is on the [Security](SECURITY.md) page.
 
@@ -190,7 +205,7 @@ No Visual Studio or SDK needed; Windows already includes the C# compiler this us
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-This writes `dist\ClaudeAlert.exe`. It also draws the app icon (`assets\ClaudeAlert.ico`) and the color preview (`assets\pets.png`) from the app's own pet drawing. It then runs the tests, including damaged and hostile files, and checks that nothing in the program can go online. Run `ClaudeAlert.exe /portable` to try a build without installing it.
+This writes `dist\ClaudeAlert.exe` and the deck plugins. It also draws the app icon (`assets\ClaudeAlert.ico`) and the color preview (`assets\pets.png`) from the app's own pet drawing. It then runs the tests, including damaged and hostile files, and checks that nothing in the program can go online. Run `ClaudeAlert.exe /portable` to try a build without installing it.
 
 Up to version 1.9 this app was called Claude Light; installing Claude Alert replaces it and keeps its settings and pets.
 

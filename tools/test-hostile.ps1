@@ -62,6 +62,15 @@ try {
     [IO.File]::WriteAllText($f, ('t' * 5000)); Check ($null -eq $small.Invoke($null, @([string]$f, 4096))) 'an oversized key press file is ignored'
     [IO.File]::WriteAllText($f, 'A session', [Text.Encoding]::UTF8); Check ($small.Invoke($null, @([string]$f, 4096)) -eq 'A session') 'a normal key press is read'
 
+    # Deck plugins: found in each deck app's folder, and nothing is written when there are none
+    $has = $asm.GetType('ClaudeAlert.AlertContext').GetMethod('HasDeckPlugin', $bf); $app = [string](Join-Path $dir 'appdata')
+    Check (-not $has.Invoke($null, @($app))) 'a deck plugin was found where there is none'
+    foreach ($d in 'Ulanzi\UlanziDeck\Plugins\com.ulanzi.claudealert.ulanziPlugin', 'Elgato\StreamDeck\Plugins\com.retch.claudealert.sdPlugin', 'HotSpot\StreamDock\plugins\com.retch.claudealert.sdPlugin') {
+        New-Item -ItemType Directory (Join-Path $app $d) | Out-Null
+        Check ($has.Invoke($null, @($app))) "the plugin in $d wasn't found"
+        Remove-Item $app -Recurse
+    }
+
     # Session logs
     $fsT = $tt.GetNestedType('FileState', 'NonPublic'); $parse = $tt.GetMethod('Parse', $bf); $scan = $tt.GetMethod('ScanBackground', $bf); $pending = $tt.GetMethod('Pending', $bf); $open = $tt.GetMethod('HasOpenStep', $bf)
     function Read-One([string]$p) {

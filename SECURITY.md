@@ -32,7 +32,7 @@ ClaudeAlert.exe has no code-signing certificate, so Windows warns about an unkno
 
 ## What it can't do
 
-- Go online. It has no networking code; every build is checked for it, and the build fails if any turns up. The optional deck plugin connects only to Ulanzi Studio on the same PC
+- Go online. It has no networking code; every build is checked for it, and the build fails if any turns up. The optional deck plugins connect only to the deck's own app on the same PC
 - Change anything for other users or for Windows itself; it never asks for administrator rights
 - Record your keys, read your clipboard, or type for you; it has no code for it
 

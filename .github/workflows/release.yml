@@ -31,8 +31,7 @@ jobs:
           if ("v$v" -ne $tag) { throw "The tag is $tag but the program says $v" }
           if (-not (Test-Path "docs/release-notes/RELEASE_NOTES_$tag.md")) { throw "RELEASE_NOTES_$tag.md is missing" }
           New-Item -ItemType Directory out | Out-Null
-          Copy-Item dist\ClaudeAlert.exe out
-          Compress-Archive ulanzi\com.ulanzi.claudealert.ulanziPlugin out\ClaudeAlert-Ulanzi-plugin.zip
+          Copy-Item dist\ClaudeAlert.exe, dist\ClaudeAlert-Ulanzi-plugin.zip, dist\ClaudeAlert.streamDeckPlugin, dist\ClaudeAlert-StreamDock-plugin.zip out
           Get-ChildItem out -File | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash)  $($_.Name)" } | Set-Content SHA256.txt -Encoding ascii
           Move-Item SHA256.txt out
           Get-Content out\SHA256.txt
@@ -47,7 +46,7 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           # A draft first: once published, a release is locked and its files can't be added or changed.
-          gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "Claude Alert $tag" --notes-file "docs/release-notes/RELEASE_NOTES_$tag.md" out/ClaudeAlert.exe out/ClaudeAlert-Ulanzi-plugin.zip out/SHA256.txt
+          gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "Claude Alert $tag" --notes-file "docs/release-notes/RELEASE_NOTES_$tag.md" (Get-ChildItem out -File).FullName
           if ($LASTEXITCODE -ne 0) { exit 1 }
           gh release edit $tag --repo $env:GITHUB_REPOSITORY --draft=false --latest
           exit $LASTEXITCODE

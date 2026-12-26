@@ -26,7 +26,7 @@ function Get-Problems([string]$path) {
 
 $problems = @(Get-Problems $Exe | Select-Object -Unique)
 # The deck plugin: only Node's own modules, and only this computer
-$js = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\ulanzi\com.ulanzi.claudealert.ulanziPlugin\plugin\app.js'))
+$js = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\decks\app.js'))
 foreach ($m in [regex]::Matches($js, "require\('([^']+)'\)")) { if ('net', 'fs', 'path', 'crypto', 'child_process' -notcontains $m.Groups[1].Value) { $problems += "plugin loads $($m.Groups[1].Value)" } }
 if ([regex]::Matches($js, 'net\.connect\(').Count -ne 1 -or $js -match 'fetch\(|import\(|https?://' -or $js -notmatch "\['127\.0\.0\.1', 'localhost', '::1'\]\.includes\(HOST\)") { $problems += 'plugin may connect somewhere else' }
 

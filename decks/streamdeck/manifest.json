@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.retch.claudealert",
+  "Name": "Claude Alert",
+  "Description": "Your Claude sessions as live keys. Needs Claude Alert for Windows. Unofficial, not affiliated with Anthropic or Elgato.",
+  "Author": "Retch",
+  "Version": "1.2.0.0",
+  "URL": "https://github.com/RetchERez/ClaudeAlert",
+  "Icon": "resources/plugin",
+  "Category": "Claude Alert",
+  "CategoryIcon": "resources/category",
+  "CodePath": "plugin/app.js",
+  "SDKVersion": 2,
+  "Software": { "MinimumVersion": "7.1" },
+  "Nodejs": { "Version": "24" },
+  "OS": [ { "Platform": "windows", "MinimumVersion": "10" } ],
+  "Actions": [
+    {
+      "UUID": "com.retch.claudealert.session",
+      "Name": "Claude session",
+      "Icon": "resources/action",
+      "Tooltip": "Shows one Claude session; press to open it. Keys fill up left to right.",
+      "Controllers": [ "Keypad" ],
+      "States": [ { "Image": "resources/key", "ShowTitle": false } ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "DisableAutomaticStates": true,
+      "DisableCaching": true
+    }
+  ]
+}

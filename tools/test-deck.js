@@ -1,10 +1,18 @@
-// Runs the Ulanzi plugin against a pretend Ulanzi Studio and checks what each key is told to show.
+// Runs the packed deck plugins against a pretend Ulanzi Studio, Stream Deck and Stream Dock, all three at the same
+// time, and checks what each key is told to show. Run build.ps1 first, it packs them.
 //   node tools/test-deck.js
 'use strict';
 const http = require('http'), crypto = require('crypto'), fs = require('fs'), os = require('os'), path = require('path');
 const { spawn } = require('child_process');
 const root = path.dirname(__dirname);
-const plugin = path.join(root, 'ulanzi', 'com.ulanzi.claudealert.ulanziPlugin');
+const which = process.argv[2];
+if (!which) {
+  Promise.all(['ulanzi', 'streamdeck', 'streamdock'].map(w => new Promise(r => spawn(process.execPath, [__filename, w], { stdio: 'inherit' }).on('exit', r))))
+    .then(codes => process.exit(codes.some(c => c !== 0) ? 1 : 0));
+  return;
+}
+const U = which === 'ulanzi';
+const plugin = path.join(root, 'dist', 'decks', which, U ? 'com.ulanzi.claudealert.ulanziPlugin' : 'com.retch.claudealert.sdPlugin');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-test-'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ACT = 'com.ulanzi.ulanzistudio.claudealert.session';
@@ -29,7 +37,16 @@ function parse(state) {
     if ((b[0] & 15) === 1) got.push(JSON.parse(body));
   }
 }
-const shows = key => got.filter(m => m.cmd === 'state' && m.key === key).map(m => m.param.statelist[0].data.replace('data:image/png;base64,', ''));
+const shows = key => got.filter(m => U ? m.cmd === 'state' && m.key === key : m.event === 'setImage' && m.context === 'ctx' + key)
+  .map(m => (U ? m.param.statelist[0].data : m.payload.image).replace('data:image/png;base64,', ''));
+// What the deck's app says when a key is put on the page, shown, hidden or pressed
+const id = key => ({ uuid: ACT, key, actionid: 'id' + key });
+const sd = (event, key, device = 'deck1') => { const [column, row] = key.replace(/^b/, '').split('_').map(Number);
+  say({ event, action: 'com.retch.claudealert.session', context: 'ctx' + key, device, payload: { controller: 'Keypad', coordinates: { column, row }, isInMultiAction: false, settings: {} } }); };
+const add = key => U ? say({ cmd: 'add', ...id(key), param: {} }) : sd('willAppear', key);
+const hide = key => U ? say({ cmd: 'setactive', ...id(key), active: false }) : sd('willDisappear', key);
+const show = key => U ? say({ cmd: 'setactive', ...id(key), active: true }) : sd('willAppear', key);
+const hit = key => U ? say({ cmd: 'run', ...id(key), param: {} }) : sd('keyDown', key);
 const last = key => shows(key).pop();
 const pic = n => fs.readFileSync(path.join(plugin, 'resources', n + '.png')).toString('base64');
 
@@ -43,25 +60,30 @@ server.on('upgrade', (req, s) => {
 });
 server.listen(0, '127.0.0.1', async () => {
   deck({ pets: [pulse('a'), { title: 'Ünï "B"', color: 'done', pulse: false, blink: true, frames: ['green', 'white'] }, { title: 'C', color: 'needs', pulse: false, blink: false, frames: [big] }] });
-  const child = spawn(process.execPath, [path.join(plugin, 'plugin', 'app.js'), '127.0.0.1', String(server.address().port), 'en'],
+  const child = spawn(process.execPath, [path.join(plugin, 'plugin', 'app.js'), ...(U ? ['127.0.0.1', String(server.address().port), 'en'] :
+    ['-port', String(server.address().port), '-pluginUUID', 'ABC123', '-registerEvent', 'registerPlugin', '-info', '{"devices":[]}'])],
     { env: { ...process.env, CLAUDEALERT_DIR: dir }, stdio: 'inherit' });
   let exited = false; child.on('exit', () => { exited = true; });
   await sleep(700);
-  check(got[0] && got[0].cmd === 'connected' && got[0].uuid === 'com.ulanzi.ulanzistudio.claudealert', 'says hello first');
+  check(got[0] && (U ? got[0].cmd === 'connected' && got[0].uuid === 'com.ulanzi.ulanzistudio.claudealert' : got[0].event === 'registerPlugin' && got[0].uuid === 'ABC123'), 'says hello first');
+  // Every picture and program the manifest names is really in the package.
+  const man = JSON.parse(fs.readFileSync(path.join(plugin, 'manifest.json'), 'utf8')), has = f => fs.existsSync(path.join(plugin, f));
+  const pics = [man.Icon, man.CategoryIcon, man.Actions[0].Icon, man.Actions[0].States[0].Image];
+  check(has(man.CodePath || man.CodePathWin) && pics.every(f => which === 'streamdeck' ? has(f + '.png') && has(f + '@2x.png') : has(f)), 'the manifest names files that exist');
   // Added out of order: the keys must still fill left to right, top to bottom.
-  for (const k of ['0_1', '2_0', '0_0', '1_0']) say({ cmd: 'add', uuid: ACT, key: k, actionid: 'id' + k, param: {} });
+  for (const k of ['0_1', '2_0', '0_0', '1_0']) add(k);
   await sleep(3600);
   const a = shows('0_0');
   check([0, 1, 2, 3, 4, 5, 6].every(i => a.includes('a' + i)), 'a working session pulses through every step');
   check(shows('1_0').includes('white') && shows('1_0').includes('green'), 'a finished session blinks');
   check(last('2_0') === big, 'a waiting session shows steady red');
   check(last('0_1') === pic('blank'), 'spare keys stay dark');
-  const n = got.length; say({ cmd: 'setactive', uuid: ACT, key: '0_0', actionid: 'id0_0', active: false }); await sleep(100);
+  const n = got.length; hide('0_0'); await sleep(100);
   const hidden = shows('0_0').length; await sleep(900);
   check(shows('0_0').length === hidden, 'nothing is sent to a page that is not showing');
-  say({ cmd: 'setactive', uuid: ACT, key: '0_0', actionid: 'id0_0', active: true }); await sleep(400);
+  show('0_0'); await sleep(400);
   check(shows('0_0').length > hidden, 'drawn again when the page comes back');
-  say({ cmd: 'run', uuid: ACT, key: '1_0', actionid: 'id1_0', param: {} }); await sleep(200);
+  hit('1_0'); await sleep(200);
   check(fs.readFileSync(path.join(dir, 'deck-open.txt'), 'utf8') === 'Ünï "B"', 'pressing a key asks for that session');
   deck({ pets: ['g1', 'g2', 'g3', 'g4'].map(x => ({ title: x, color: 'done', frames: [x] })).concat([{ title: 'r', color: 'needs', frames: ['red'] }]) }); await sleep(600);
   check(last('0_0') === 'red' && last('1_0') === 'g1' && last('0_1') === 'g3', 'with too many sessions, red goes first');
@@ -69,6 +91,13 @@ server.listen(0, '127.0.0.1', async () => {
   check(last('0_0') === pic('closed') && last('1_0') === pic('blank'), 'Claude closed');
   deck({ pid: 999999 }); await sleep(5500);
   check(last('0_0') === pic('off'), 'Claude Alert not running');
+  if (!U) {
+    // A second deck shows all the sessions too, from its own first key.
+    deck({ pets: [{ title: 'one', color: 'done', frames: ['p1'] }, { title: 'two', color: 'done', frames: ['p2'] }] });
+    sd('willAppear', 'b3_1', 'deck2'); await sleep(600);
+    check(last('0_0') === 'p1' && last('1_0') === 'p2' && last('b3_1') === 'p1', 'two decks each show the sessions');
+    sd('willDisappear', 'b3_1', 'deck2');
+  }
   // Broken or hostile files: the plugin keeps running and shows only pets that make sense.
   const file = path.join(dir, 'deck.json');
   for (const bad of ['', 'null', '[]', '"x"', '{', '{"running":true}', '{"running":true,"pid":-1,"pets":[{}]}', '\0\0\0', '['.repeat(50000), JSON.stringify({ running: true, pid: process.pid, claude: {}, pets: 'x' })]) {
@@ -79,17 +108,19 @@ server.listen(0, '127.0.0.1', async () => {
   deck({ pets: [null, 7, { title: 'a' }, { title: 'b', color: 'constructor', frames: ['x'] }, { title: 'c', color: 'done', frames: [{}] }, { title: 'd', color: 'done', frames: ['"><script>'] },
     { title: 'e', color: 'working', pulse: true, frames: ['one'] }, good] }); await sleep(600);
   check(last('0_0') === 'fine' && last('1_0') === pic('blank'), 'only well-formed pets are shown');
-  got = []; say({ cmd: 'x' }); say([]); say(null); say({ cmd: 'clear', param: [null, 5] }); await sleep(300);
+  got = []; say({ cmd: 'x' }); say({ event: 'willAppear', context: 5 }); say({ event: 'willAppear', context: 'multi', payload: { isInMultiAction: true } }); say({ event: 'keyDown', context: 'nobody' }); say([]); say(null); say({ cmd: 'clear', param: [null, 5] }); await sleep(300);
   check(!exited, 'keeps running through odd messages');
+  if (U) {
   const away = spawn(process.execPath, [path.join(plugin, 'plugin', 'app.js'), '192.0.2.1', '3906'], { stdio: 'ignore' });
   check(await Promise.race([new Promise(r => away.on('exit', c => r(c === 1))), sleep(3000)]) === true, 'refuses to connect to another computer');
   away.kill();
+  }
   got = []; bytes = 0; deck({ pets: [pulse('q')] }); await sleep(3000);
   check(got.length <= 20, 'at most about 4 pictures a second per pulsing key, got ' + got.length + ' in 3 s');
   sock.destroy(); await sleep(500);
-  check(exited, 'quits when Ulanzi Studio closes');
+  check(exited, 'quits when the deck\'s app closes');
   if (!exited) child.kill();
   fs.rmSync(dir, { recursive: true, force: true });
-  console.log(fails ? `${fails} of ${checks} deck checks failed` : `All ${checks} deck checks passed`);
+  console.log(fails ? `${which}: ${fails} of ${checks} deck checks failed` : `All ${checks} deck checks passed (${which})`);
   process.exit(fails ? 1 : 0);
 });
